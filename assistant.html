@@ -13,12 +13,14 @@ h1{margin:.25rem 0} header p{margin:0 0 16px}
 .user{background:#193f59;color:white;margin-left:12%}.card{display:block;color:#193f59;background:white;border:1px solid #c9dce8;border-radius:10px;padding:10px 12px;margin:8px 0}
 form{display:flex;gap:8px;align-items:end;margin-top:12px}label{flex:1;min-width:0}input{width:100%;margin-top:4px;padding:10px;border:1px solid #7295ab;border-radius:8px;font:inherit}
 button{color:white;background:#193f59;padding:10px 13px;border:0;border-radius:8px;font:inherit}button:disabled{opacity:.55}
-#examples{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}#examples button{background:#e2edf5;color:#193f59;font-size:.88rem}
+#examples{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}#modelStatus{margin:8px 0;font-size:.9rem}#examples button{background:#e2edf5;color:#193f59;font-size:.88rem}
 </style>
 </head>
 <body>
 <main>
 <header><h1>Помощник RuTour</h1><p>Спросите про афишу Москвы, маршруты или разделы сайта.</p></header>
+<button id="enableAI" type="button">Загрузить ИИ в браузер</button>
+<p id="modelStatus" role="status">Афиша и навигация доступны сразу. Модель загружается по запросу.</p>
 <div id="examples">
 <button type="button">Какие выставки сегодня?</button>
 <button type="button">Где узнать, как подготовиться к поездке?</button>
@@ -32,7 +34,49 @@ const pageLabels = {home:'Главная',events:'Афиша Москвы',prepa
 const chat = document.querySelector('#chat');
 const form = document.querySelector('form');
 const input = form.elements.question;
-const buttons = [...document.querySelectorAll('button')];
+const messageButtons = [...document.querySelectorAll('form button, #examples button')];
+const enableAI = document.querySelector('#enableAI');
+const modelStatus = document.querySelector('#modelStatus');
+const modelId = 'Qwen2.5-0.5B-Instruct-q4f32_1-MLC';
+let engine;
+if (!navigator.gpu) {
+  enableAI.disabled = true;
+  modelStatus.textContent = 'Для браузерного ИИ нужен WebGPU. Афиша и навигация работают.';
+}
+
+enableAI.addEventListener('click', async () => {
+  enableAI.disabled = true;
+  modelStatus.textContent = 'Подключаю браузерную модель…';
+  try {
+    const { CreateMLCEngine } = await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm');
+    engine = await CreateMLCEngine(modelId, {
+      initProgressCallback: ({progress}) => {
+        modelStatus.textContent = 'Подготовка модели: ' + Math.round(100 * progress) + '%';
+      },
+    }, { context_window_size: 2048 });
+    modelStatus.textContent = 'ИИ готов. Уточняющие вопросы обрабатываются на этом устройстве.';
+    enableAI.hidden = true;
+  } catch {
+    modelStatus.textContent = 'Модель не загрузилась. Можно повторить попытку или пользоваться каталогом.';
+    enableAI.disabled = false;
+  }
+});
+
+async function answerLocally(question, result) {
+  const priorEvents = history.at(-1)?.eventIds ?? [];
+  const ids = [...new Set([...result.eventIds, ...priorEvents])].slice(0, 5);
+  const relatedEvents = ids.map(id => eventCards[id]).filter(Boolean);
+  const completion = await engine.chat.completions.create({
+    model: modelId,
+    messages: [
+      { role: 'system', content: 'Ты помощник RuTour. Ответь по-русски одним коротким предложением. Используй только описания событий и названия разделов ниже. Если сведений мало, прямо скажи об этом. Не выдумывай даты, цены и правила въезда.' },
+      ...history.slice(-2).map(({role,text}) => ({role,content:text.slice(0,240)})),
+      { role: 'user', content: JSON.stringify({ вопрос: question, афиша: relatedEvents, разделы: Object.values(pageLabels) }) },
+    ],
+    temperature: 0.1, max_tokens: 70,
+  });
+  return completion.choices[0]?.message?.content?.trim();
+}
 const history = [];
 function addMessage(text, sender) {
   const box = document.createElement('article');
@@ -55,7 +99,7 @@ function addCard(box, text, path){
 }
 async function ask(question) {
   if (!question || form.querySelector('button').disabled) return;
-  buttons.forEach(button => button.disabled = true);
+  messageButtons.forEach(button => button.disabled = true);
   addMessage(question, 'user');
   const {box, content} = addMessage('Готовлю ответ…', 'assistant');
   try {
@@ -66,7 +110,16 @@ async function ask(question) {
     });
     if (!response.ok) throw new Error('RuTour unavailable');
     const result = await response.json();
-    content.textContent = result.answer;
+    let answer = result.answer;
+    if (engine && result.fallback) {
+      content.textContent = 'Готовлю ответ на этом устройстве…';
+      try {
+        answer = await answerLocally(question, result) || answer;
+      } catch {
+        // The server already returned a usable catalogue answer.
+      }
+    }
+    content.textContent = answer;
     for (const id of result.eventIds) {
       const card = eventCards[id];
       if (card) addCard(box, card.title + '\n' + card.dates, '/#event/' + id);
@@ -74,12 +127,12 @@ async function ask(question) {
     for (const key of result.pageIds) {
       if (Object.hasOwn(pageLabels,key)) addCard(box, pageLabels[key], '/#' + (key === 'events' ? 'news' : key));
     }
-    history.push({role:'user',text:question},{role:'assistant',text:result.answer,eventIds:result.eventIds});
+    history.push({role:'user',text:question},{role:'assistant',text:answer,eventIds:result.eventIds});
   } catch {
     content.textContent = 'Сейчас помощник недоступен. Попробуйте ещё раз или откройте афишу.';
     addCard(box,'Афиша Москвы','/#news');
   } finally {
-    buttons.forEach(button => button.disabled = false);
+    messageButtons.forEach(button => button.disabled = false);
     chat.scrollTop = chat.scrollHeight;
   }
 }

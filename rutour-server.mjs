@@ -11,6 +11,7 @@ const events = readCatalogue('NEWS').filter(event => event.verified && event.eve
 const assistantTemplate = await readFile(new URL('./assistant.html', import.meta.url), 'utf8');
 const assistantEvents = Object.fromEntries(events.map(event => [event.id, {
   title: event.title[0],
+  summary: event.summary[0],
   dates: event.eventStart === event.eventEnd ? event.eventStart : event.eventStart + ' — ' + event.eventEnd,
 }]));
 const assistantHtml = assistantTemplate.replace('__RUTOUR_EVENT_CARDS__',
@@ -119,7 +120,7 @@ const navigationAnswers = [
 function catalogueAnswer(input, question, fallback = false) {
   const languageIndex = languages.indexOf(input.language);
   const result = (answer, pageIds, eventIds = [], placeIds = []) =>
-    ({ answer, pageIds, eventIds, placeIds, itinerary: false, source: 'catalogue' });
+    ({ answer, pageIds, eventIds, placeIds, itinerary: false, source: 'catalogue', ...(fallback ? { fallback: true } : {}) });
   if (entryTerms.test(question)) return result(entryGuidance[languageIndex], ['prepare']);
   // Direct catalogue answers use the interface's Russian and English copy.
   if (!['ru', 'en'].includes(input.language)) return null;
