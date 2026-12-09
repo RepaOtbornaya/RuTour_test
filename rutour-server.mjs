@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { renderModel, startRenderModel } from './render-model.mjs';
+import { renderModel, startRenderModel, useRenderModel } from './render-model.mjs';
 
 const html = await readFile(new URL('./RUtour.html', import.meta.url), 'utf8');
 const conciergeSource = await readFile(new URL('./site-concierge.js', import.meta.url), 'utf8');
@@ -451,9 +451,9 @@ export function createRUtourServer(config) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const publicOrigin = process.env.RUTOUR_PUBLIC_ORIGIN;
+  const publicOrigin = process.env.RUTOUR_PUBLIC_ORIGIN || process.env.RENDER_EXTERNAL_URL;
   const port = Number(process.env.PORT || process.env.RUTOUR_PORT || 8787);
-  const bundled = process.env.RENDER === 'true' && process.platform === 'linux' && process.arch === 'x64' && !process.env.RUTOUR_MODEL_URL;
+  const bundled = useRenderModel();
   const config = bundled ? renderModel : {
     url: process.env.RUTOUR_MODEL_URL,
     key: process.env.RUTOUR_MODEL_KEY,

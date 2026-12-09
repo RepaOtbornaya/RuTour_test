@@ -21,6 +21,14 @@ export const renderModel = {
   bundled: true,
 };
 
+export function useRenderModel(env = process.env) {
+  const origin = URL.parse(env.RENDER_EXTERNAL_URL || env.RUTOUR_PUBLIC_ORIGIN || '');
+  const render = env.RENDER === 'true' || origin?.hostname.endsWith('.onrender.com');
+  const externalModel = env.RUTOUR_MODEL && env.RUTOUR_MODEL_KEY &&
+    URL.parse(env.RUTOUR_MODEL_URL || '')?.protocol === 'https:';
+  return render && process.platform === 'linux' && process.arch === 'x64' && !externalModel;
+}
+
 async function download(url, output, sha256) {
   const response = await fetch(url, { signal: AbortSignal.timeout(180_000) });
   if (!response.ok || !response.body) throw new Error(`Model assets returned HTTP ${response.status}`);
@@ -81,8 +89,7 @@ export async function startRenderModel() {
   }
 }
 
-if (process.env.RENDER === 'true' && process.platform === 'linux' && process.arch === 'x64' &&
-    !process.env.RUTOUR_MODEL_URL && process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (useRenderModel() && process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   // Render's build can download the assets ahead of the first visit.
   await prepareAssets().catch(error => console.error(`Will retry model preparation at startup: ${error.message}`));
 }
