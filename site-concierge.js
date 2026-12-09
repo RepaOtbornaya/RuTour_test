@@ -64,45 +64,52 @@ async function enableConciergeModel() {
 }
 
 async function generateConciergeText(question, message, history, controller) {
- const eventNotes=message.eventIds.slice(0,2).map(id=>{
+ const facts=message.eventIds.slice(0,2).map(id=>{
   const event=NEWS.find(item=>item.id===id);
-  return [loc(event.title),loc(event.summary)];
- });
- const placeNames=message.placeIds.slice(0,4).map(id=>shortPlaceName(cataloguePlace(id)));
- const facts=eventNotes.length||placeNames.length
-  ? {events:eventNotes,places:placeNames}
-  : {sections:message.pageIds.map(id=>t(conciergePageLabels[id]||id))};
+  return loc(event.title)+': '+loc(event.summary);
+ }).concat(message.placeIds.slice(0,3).map(id=>shortPlaceName(cataloguePlace(id))));
  const language=new Intl.DisplayNames(['en'],{type:'language'}).of(lang);
- const instruction=eventNotes.length||placeNames.length
-  ? 'Answer the tourist in one short, complete sentence using only the supplied facts. Never add addresses, dates or prices.'
-  : 'If the question is unclear, ask one short clarifying question about RuTour events, walks or site sections. Do not invent details.';
- let timeout;
+ const instruction=facts.length
+  ? 'Use only these facts. Give one short, complete sentence.'
+  : 'Ask one short clarifying question about RuTour events, walks or site sections.';
+ const priorQuestion=/^(?:а |and |what about)/iu.test(question)
+  ? history.findLast(turn=>turn.role==='user')?.text.slice(0,100) : '';
+ const input=[priorQuestion,question,...facts].filter(Boolean).join('\n');
+ let timer;
  let cancel;
+ let interrupted=false;
+ const generate=async()=>{
+  const stream=await conciergeEngine.chat.completions.create({
+   model:conciergeBrowserModel,
+   messages:[{role:'system',content:`RuTour guide. Reply in ${language}. ${instruction}`},{role:'user',content:input}],
+   temperature:0.1,max_tokens:32,stream:true,
+  });
+  let text='';
+  for await(const part of stream){
+   if(interrupted||controller.signal.aborted)return '';
+   text+=part.choices[0]?.delta?.content??'';
+   const sentence=text.match(/^[^.!?]+[.!?](?=\s|$)/u)?.[0].trim();
+   if(sentence&&sentence.length>=18)return sentence;
+   const node=$('[data-concierge-ai-pending]');
+   if(node&&text.trim())node.textContent=text.trim();
+  }
+  return /[.!?]$/u.test(text.trim())?text.trim():'';
+ };
  try {
-  const generated=await Promise.race([
-   conciergeEngine.chat.completions.create({
-    model:conciergeBrowserModel,
-    messages:[
-     {role:'system',content:`RuTour Moscow guide. Reply only in ${language}. ${instruction}`},
-     {role:'user',content:JSON.stringify({question,previousQuestion:history.findLast(turn=>turn.role==='user')?.text.slice(0,100),facts})},
-    ],
-    temperature:0.1,max_tokens:50,
-   }),
+  return await Promise.race([
+   generate(),
    new Promise(resolve=>{
     cancel=()=>{
+     interrupted=true;
      conciergeEngine.interruptGenerate();
-     resolve(null);
+     resolve('');
     };
-    timeout=setTimeout(cancel,42000);
+    timer=setTimeout(cancel,47000);
     controller.signal.addEventListener('abort',cancel,{once:true});
    }),
   ]);
-  const choice=generated?.choices[0];
-  const text=choice?.message?.content?.trim();
-  if(!text)return '';
-  return choice.finish_reason==='length' ? text.match(/^[^.!?]+[.!?](?=\s|$)/u)?.[0]||'' : text;
  } finally {
-  clearTimeout(timeout);
+  clearTimeout(timer);
   if(cancel)controller.signal.removeEventListener('abort',cancel);
  }
 }
@@ -240,7 +247,7 @@ function conciergeResponseMarkup(m) {
  if(m.kind==='generated'){
   const events=m.eventIds.map(id=>NEWS.find(event=>event.id===id)).filter(Boolean);
   return `<p style="white-space:pre-line">${m.aiText?`<strong>${jt('Ответ ИИ','AI answer','AI 回答')}</strong><br>`:''}${esc(m.aiText||m.text)}</p>
-    ${m.aiPending?`<p class="note" role="status">${jt('ИИ готовит ответ в браузере…','AI is preparing an answer in the browser…','AI 正在浏览器中准备回答…')}</p>`:''}
+    ${m.aiPending?`<p class="note" role="status" data-concierge-ai-pending>${jt('ИИ готовит ответ в браузере…','AI is preparing an answer in the browser…','AI 正在浏览器中准备回答…')}</p>`:''}
     ${events.length?conciergeEventLinks(events):''}
     <div class="dialoglinks">${m.pageIds.map(pageAction).join('')}${m.links.filter(link=>link.url==='https://flotilla-radisson.ru/').map(link=>ext(link.url,esc(link.label),'btn secondary')).join('')}${m.placeIds.map(id=>`<button class="btn secondary" data-place="${esc(id)}">${esc(shortPlaceName(cataloguePlace(id)))}</button>`).join('')}</div>`;
  }
