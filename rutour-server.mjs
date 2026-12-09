@@ -114,6 +114,8 @@ const navigationAnswers = [
   [/ресторан|restaurant/iu, 'restaurants', 'Откройте раздел «Рестораны».', 'Open the restaurants section.'],
   [/отел|гостиниц|hotel/iu, 'hotels', 'Откройте карту отелей.', 'Open the hotel map.'],
   [/экскурс|гид|guided tour/iu, 'tours', 'Откройте раздел «Экскурсии».', 'Open the tours section.'],
+  [/обмен.{0,12}валют|currency exchange/iu, 'cash', 'Откройте раздел «Обмен валюты».', 'Open the currency exchange section.'],
+  [/посольств|контакт|embass|contacts/iu, 'contacts', 'Откройте контакты и посольства.', 'Open contacts and embassies.'],
   [/маршрут|достопримечательн|routes?|places/iu, 'routes', 'Откройте маршруты и конструктор прогулки.', 'Open the routes and walk builder.'],
 ];
 
@@ -125,6 +127,14 @@ function catalogueAnswer(input, question, fallback = false) {
   // Direct catalogue answers use the interface's Russian and English copy.
   if (!['ru', 'en'].includes(input.language)) return null;
   const isRussian = input.language === 'ru';
+  const previous = Array.isArray(input.history) ? input.history.slice(-6) : [];
+  const previousCards = previous.findLast(turn => turn?.role === 'assistant' && Array.isArray(turn.eventIds) && turn.eventIds.length);
+  const previousEvents = selectIds(previousCards?.eventIds, catalogueEventIds, 5);
+  const previousQuestion = previous.findLast(turn => turn?.role === 'user' && typeof turn.text === 'string')?.text ?? '';
+  if (/^(?:привет|здравствуйте|добрый день|hello|hi|hey)[!. ]*$/iu.test(question)) {
+    return result(isRussian ? 'Привет! Спроси, какие события есть в афише или где найти раздел сайта.' :
+      'Hello! Ask about Moscow events or where to find a section of RuTour.', []);
+  }
   const navigation = /^(?:где|как (?:найти|открыть|перейти)|where|how (?:to|do i) (?:find|open))/iu.test(question);
   if (navigation || fallback) {
     const section = navigationAnswers.find(([pattern]) => pattern.test(question));
@@ -134,11 +144,35 @@ function catalogueAnswer(input, question, fallback = false) {
   const dates = {today, ...dateHints(today)};
   const asksForList = /^(?:какие|что (?:есть|ид[её]т|проходит|будет|в афише|сегодня|завтра)|куда сходить|покажи(?:те)?|есть ли|what(?:'s| is| are)|show|any|are there)(?:[\s?!.,]|$)/iu.test(question);
   const namesEventType = eventTerms.test(question);
-  const event = fallback && namesEventType ? namedEvent(question, languageIndex) : null;
-  if (event) {
+  const refersToEvents = /^(?:а |and |what about)|из (?:них|этих)|of (?:these|them)/iu.test(question);
+  const ticketQuestion = /билет|стоим|цена|адрес|где проходит|где пройд|расписан|время сеанса|ticket|price|venue|where is it|schedule/iu.test(question);
+  const event = namedEvent(question, languageIndex) ??
+    (ticketQuestion && previousEvents.length === 1 ? events.find(item => item.id === previousEvents[0]) : null);
+  if (event && ticketQuestion) {
+    return result(isRussian ? 'Расписание, площадку и билеты уточни у организатора по ссылке в карточке.' :
+      'Check the venue, schedule and tickets with the organiser linked in the event card.', ['events'], [event.id]);
+  }
+  if (event && !findEventDays(question, dates).length) {
     return result(event.summary[languageIndex] || event.summary[1], ['events'], [event.id]);
   }
   const dateQuery = findEventDays(question, dates).length > 0;
+  if (dateQuery && refersToEvents && !namesEventType && previousEvents.length) {
+    const categories = eventKinds.filter(([, pattern]) => pattern.test(previousQuestion)).map(([kind]) => kind);
+    const candidates = events.filter(item => categories.length ? categories.includes(item.kind) :
+      previousEvents.length !== 1 || previousEvents.includes(item.id));
+    const hits = matchingEvents(question, dates, candidates);
+    return result(hits.length
+      ? (isRussian ? 'Вот что есть в афише на эту дату.' : 'Here are the listings for that date.')
+      : (isRussian ? 'В афише RuTour ничего не нашлось на эту дату.' : 'RuTour has no matching listings for that date.'),
+    ['events'], hits.slice(0, 5).map(item => item.id));
+  }
+  if (refersToEvents && previousEvents.length && !dateQuery && fallback) {
+    return {
+      ...result(isRussian ? 'Вот карточки, которые мы обсуждали. Открой нужное событие для подробностей.' :
+        'Here are the events we discussed. Open a card for details.', ['events'], previousEvents),
+      matchEvent: true,
+    };
+  }
   const mentionsPreference = /бесплат|платн|реб[её]н|дет[ье]|рядом|метро|стоим|билет|популяр|лучше|вечер|утром|free|child|near|price|ticket|best|evening/iu.test(question);
   const dateBrowsing = dateQuery && /куда сходить|что (?:есть|ид[её]т|проходит|будет)|things to do|where to go|what(?:'s| is) on/iu.test(question);
   if ((namesEventType || dateBrowsing) && (fallback || ((asksForList || (namesEventType && dateQuery && question.split(/\s+/).length <= 4)) && !mentionsPreference))) {
@@ -146,12 +180,18 @@ function catalogueAnswer(input, question, fallback = false) {
     const answer = hits.length
       ? (isRussian ? 'Вот что есть в афише RuTour по твоему запросу.' : 'Here are the matching RuTour listings.')
       : (isRussian ? 'В афише RuTour нет событий по этой дате или категории.' : 'RuTour has no listings for that date or category.');
-    return result(answer, ['events'], hits.map(event => event.id));
+    const response = result(answer, ['events'], hits.map(event => event.id));
+    if (fallback && mentionsPreference && hits.length) {
+      response.matchEvent = true;
+      response.answer = isRussian ? 'В каталоге есть эти события. Указанное условие можно уточнить в карточке.' :
+        'RuTour lists these events. Check the event cards for details about your preference.';
+    }
+    return response;
   }
   if (!fallback) return null;
   return result(isRussian
-    ? 'Сейчас свободный ответ недоступен. Можно открыть афишу или посмотреть маршруты.'
-    : 'A generated answer is unavailable right now. You can still browse events or routes.', ['events', 'routes']);
+    ? 'Спроси про событие, дату или раздел RuTour. Например: «Какие выставки завтра?»'
+    : 'Ask about an event, date, or section of RuTour. For example: “What exhibitions are on tomorrow?”', ['events', 'routes']);
 }
 
 export async function generateAnswer(input, config, request = fetch) {

@@ -54,7 +54,7 @@ enableAI.addEventListener('click', async () => {
         modelStatus.textContent = 'Подготовка модели: ' + Math.round(100 * progress) + '%';
       },
     }, { context_window_size: 2048 });
-    modelStatus.textContent = 'ИИ готов. Уточняющие вопросы обрабатываются на этом устройстве.';
+    modelStatus.textContent = 'ИИ готов. Он помогает подобрать событие по описанию.';
     enableAI.hidden = true;
   } catch {
     modelStatus.textContent = 'Модель не загрузилась. Можно повторить попытку или пользоваться каталогом.';
@@ -62,47 +62,40 @@ enableAI.addEventListener('click', async () => {
   }
 });
 
-async function answerLocally(question, result, content) {
-  const priorEvents = history.at(-1)?.eventIds ?? [];
-  const ids = [...new Set([...result.eventIds, ...priorEvents])].slice(0, 3);
-  const relatedEvents = ids.map(id => eventCards[id]).filter(Boolean);
-  const payload = relatedEvents.length
-    ? { вопрос: question, афиша: relatedEvents }
-    : { вопрос: question, разделы: Object.values(pageLabels) };
+async function matchEventLocally(question, ids) {
+  const candidates = ids.map((id, index) => {
+    const card = eventCards[id];
+    return card ? `${index + 1}. ${card.title}. ${card.summary}` : '';
+  }).filter(Boolean);
+  if (!candidates.length) return null;
   let timer;
-  const output = async () => {
-    const chunks = await engine.chat.completions.create({
-      model: modelId,
-      messages: [
-        { role: 'system', content: 'Помощник RuTour. Ответь по-русски предложением до 10 слов, используя формулировки афиши. Не выдумывай факты.' },
-        { role: 'user', content: JSON.stringify(payload) },
-      ],
-      temperature: 0.1, max_tokens: 40, stream: true,
-    });
-    let text = '';
-    let finishReason;
-    for await (const chunk of chunks) {
-      const choice = chunk.choices[0];
-      text += choice?.delta?.content ?? '';
-      finishReason = choice?.finish_reason ?? finishReason;
-      if (text.trim()) content.textContent = text.trim();
-    }
-    if (finishReason === 'length') return text.match(/^.*[.!?](?=\s|$)/u)?.[0].trim() ?? '';
-    return text.trim();
-  };
   try {
-    return await Promise.race([output(), new Promise(resolve => {
-      timer = setTimeout(() => {
-        engine.interruptGenerate();
-        resolve('');
-      }, 45000);
-    })]);
+    const completion = await Promise.race([
+      engine.chat.completions.create({
+        model: modelId,
+        messages: [
+          { role: 'system', content: 'Выбери одно событие, которое лучше всего отвечает на вопрос. Ответь только его номером. Если не подходит ни одно, ответь 0.' },
+          { role: 'user', content: question + '\n' + candidates.join('\n') },
+        ],
+        temperature: 0, max_tokens: 4,
+      }),
+      new Promise(resolve => {
+        timer = setTimeout(() => {
+          engine.interruptGenerate();
+          resolve(null);
+        }, 22000);
+      }),
+    ]);
+    const text = completion?.choices[0]?.message?.content?.trim() ?? '';
+    const match = text.match(/^([1-9])\.?$/u);
+    return match ? ids[Number(match[1]) - 1] ?? null : null;
   } finally {
     clearTimeout(timer);
   }
 }
 
 const history = [];
+const dateFormat = new Intl.DateTimeFormat('ru-RU', { day:'numeric', month:'long', year:'numeric', timeZone:'UTC' });
 function addMessage(text, sender) {
   const box = document.createElement('article');
   box.className = 'msg ' + sender;
@@ -135,32 +128,42 @@ async function ask(question) {
     });
     if (!response.ok) throw new Error('RuTour unavailable');
     const result = await response.json();
-    let answer = result.answer;
-    content.textContent = answer;
-    for (const id of result.eventIds) {
-      const card = eventCards[id];
-      if (card) addCard(box, card.title + '\n' + card.dates, '/#event/' + id);
+    content.textContent = result.answer;
+    const eventLinks = document.createElement('div');
+    box.append(eventLinks);
+    function displayEvents(ids) {
+      eventLinks.replaceChildren();
+      for (const id of ids) {
+        const card = eventCards[id];
+        if (!card) continue;
+        const dates = card.dates.split(' — ').map(date => dateFormat.format(new Date(date))).join(' — ');
+        addCard(eventLinks, card.title + '\n' + dates, '/#event/' + id);
+      }
     }
+    displayEvents(result.eventIds);
     for (const key of result.pageIds) {
       if (Object.hasOwn(pageLabels,key)) addCard(box, pageLabels[key], '/#' + (key === 'events' ? 'news' : key));
     }
-    if (engine && result.fallback) {
-      const generated = document.createElement('p');
-      generated.textContent = 'Готовлю уточнение на этом устройстве…';
-      box.append(generated);
+    history.push({role:'user',text:question},{role:'assistant',text:result.answer,eventIds:result.eventIds});
+    if (engine && result.matchEvent) {
+      const match = document.createElement('p');
+      match.textContent = 'Сравниваю описания событий…';
+      box.append(match);
       chat.scrollTop = chat.scrollHeight;
       try {
-        const text = await answerLocally(question, result, generated);
-        if (text) {
-          answer = text;
-          generated.textContent = text;
+        const id = await matchEventLocally(question, result.eventIds);
+        if (id && eventCards[id]) {
+          content.textContent = eventCards[id].summary;
+          displayEvents([id]);
+          history.at(-1).eventIds = [id];
+          history.at(-1).text = eventCards[id].summary;
         }
-        else generated.remove();
       } catch {
-        generated.remove();
+        // Keep the catalogue cards if the browser model fails.
+      } finally {
+        match.remove();
       }
     }
-    history.push({role:'user',text:question},{role:'assistant',text:answer,eventIds:result.eventIds});
   } catch {
     content.textContent = 'Сейчас помощник недоступен. Попробуйте ещё раз или откройте афишу.';
     addCard(box,'Афиша Москвы','/#news');
