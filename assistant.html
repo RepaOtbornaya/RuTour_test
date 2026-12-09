@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Помощник RuTour</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6fa;color:#16364d;font:16px/1.5 system-ui,sans-serif}
+main{width:min(720px,100%);margin:auto;padding:24px 16px}
+h1{margin:.25rem 0} header p{margin:0 0 16px}
+#chat{background:white;border:1px solid #c9dce8;border-radius:20px;min-height:180px;padding:16px;max-height:58vh;overflow:auto}
+.msg{background:#edf4fa;border-radius:14px;padding:12px 14px;margin:0 0 10px;overflow-wrap:anywhere;white-space:pre-line}
+.user{background:#193f59;color:white;margin-left:12%}.card{display:block;color:#193f59;background:white;border:1px solid #c9dce8;border-radius:10px;padding:10px 12px;margin:8px 0}
+form{display:flex;gap:8px;align-items:end;margin-top:12px}label{flex:1;min-width:0}input{width:100%;margin-top:4px;padding:10px;border:1px solid #7295ab;border-radius:8px;font:inherit}
+button{color:white;background:#193f59;padding:10px 13px;border:0;border-radius:8px;font:inherit}button:disabled{opacity:.55}
+#examples{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}#examples button{background:#e2edf5;color:#193f59;font-size:.88rem}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Помощник RuTour</h1><p>Спросите про афишу Москвы, маршруты или разделы сайта.</p></header>
+<div id="examples">
+<button type="button">Какие выставки сегодня?</button>
+<button type="button">Где узнать, как подготовиться к поездке?</button>
+</div>
+<div id="chat" role="log" aria-live="polite"></div>
+<form><label>Чем помочь?<input name="question" autocomplete="off" maxlength="600" required></label><button>Отправить</button></form>
+</main>
+<script>
+const eventCards = __RUTOUR_EVENT_CARDS__;
+const pageLabels = {home:'Главная',events:'Афиша Москвы',prepare:'Подготовка к поездке',arrival:'Первые часы в Москве',routes:'Маршруты',tours:'Экскурсии',hotels:'Отели',restaurants:'Рестораны',cash:'Обмен валюты',guide:'Каталог мест',alerts:'Безопасность',contacts:'Контакты'};
+const chat = document.querySelector('#chat');
+const form = document.querySelector('form');
+const input = form.elements.question;
+const buttons = [...document.querySelectorAll('button')];
+const history = [];
+function addMessage(text, sender) {
+  const box = document.createElement('article');
+  box.className = 'msg ' + sender;
+  const label = document.createElement('strong');
+  label.textContent = sender === 'user' ? 'Вы' : 'RuTour';
+  const content = document.createElement('div');
+  content.textContent = text;
+  box.append(label, content);
+  chat.append(box);
+  chat.scrollTop = chat.scrollHeight;
+  return {box, content};
+}
+function addCard(box, text, path){
+  const link = document.createElement('a');
+  link.className = 'card';
+  link.textContent = text;
+  link.href = path;
+  box.append(link);
+}
+async function ask(question) {
+  if (!question || form.querySelector('button').disabled) return;
+  buttons.forEach(button => button.disabled = true);
+  addMessage(question, 'user');
+  const {box, content} = addMessage('Готовлю ответ…', 'assistant');
+  try {
+    const response = await fetch('/api/concierge', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({question, language:'ru', history:history.slice(-6)}),
+      signal:AbortSignal.timeout(72000),
+    });
+    if (!response.ok) throw new Error('RuTour unavailable');
+    const result = await response.json();
+    content.textContent = result.answer;
+    for (const id of result.eventIds) {
+      const card = eventCards[id];
+      if (card) addCard(box, card.title + '\n' + card.dates, '/#event/' + id);
+    }
+    for (const key of result.pageIds) {
+      if (Object.hasOwn(pageLabels,key)) addCard(box, pageLabels[key], '/#' + (key === 'events' ? 'news' : key));
+    }
+    history.push({role:'user',text:question},{role:'assistant',text:result.answer,eventIds:result.eventIds});
+  } catch {
+    content.textContent = 'Сейчас помощник недоступен. Попробуйте ещё раз или откройте афишу.';
+    addCard(box,'Афиша Москвы','/#news');
+  } finally {
+    buttons.forEach(button => button.disabled = false);
+    chat.scrollTop = chat.scrollHeight;
+  }
+}
+form.addEventListener('submit', event => {
+  event.preventDefault();
+  const question = input.value.trim();
+  input.value = '';
+  ask(question);
+});
+document.querySelectorAll('#examples button').forEach(button => button.addEventListener('click', () => ask(button.textContent)));
+</script>
+</body>
+</html>
