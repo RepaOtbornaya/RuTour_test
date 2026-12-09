@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 
 const html = await readFile(new URL('./RUtour.html', import.meta.url), 'utf8');
 const conciergeSource = await readFile(new URL('./site-concierge.js', import.meta.url), 'utf8');
+const conciergeCPUWorker = await readFile(new URL('./concierge-cpu-worker.mjs', import.meta.url), 'utf8');
 const siteHtml = html.replace(/\/\/ --- features\/concierge\.js ---[\s\S]*?(?=\/\/ --- boot\.js ---)/,
   () => conciergeSource + '\n\n');
 const readCatalogue = name => JSON.parse(html.match(new RegExp(`^const ${name} = (\\[.*\\]);$`, 'm'))[1]);
@@ -11,14 +12,6 @@ const catalogue = [...new Map([...readCatalogue('stops'), ...readCatalogue('plac
   .filter(place => place.region === 'moscow')
   .map(place => [place.id, place])).values()];
 const events = readCatalogue('NEWS').filter(event => event.verified && event.eventStart && event.eventEnd);
-const assistantTemplate = await readFile(new URL('./assistant.html', import.meta.url), 'utf8');
-const assistantEvents = Object.fromEntries(events.map(event => [event.id, {
-  title: event.title[0],
-  summary: event.summary[0],
-  dates: event.eventStart === event.eventEnd ? event.eventStart : event.eventStart + ' — ' + event.eventEnd,
-}]));
-const assistantHtml = assistantTemplate.replace('__RUTOUR_EVENT_CARDS__',
-  JSON.stringify(assistantEvents).replaceAll('<', '\\u003c'));
 const catalogueEventIds = new Set(events.map(event => event.id));
 const sections = {
   home: 'Homepage',
@@ -351,10 +344,13 @@ export function createRUtourServer(config) {
     if (!publicOrigin && !/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(req.headers.host ?? '')) {
       return json(403, { error: 'Local access only' });
     }
-    if (req.method === 'GET' && req.url === '/assistant') {
+    if (req.method === 'GET' && req.url === '/concierge-cpu-worker.mjs') {
       return res.writeHead(200, {
-        'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
-      }).end(assistantHtml);
+        'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache',
+      }).end(conciergeCPUWorker);
+    }
+    if (req.method === 'GET' && req.url === '/assistant') {
+      return res.writeHead(302, { Location: '/#assistant', 'Cache-Control': 'no-store' }).end();
     }
     if (req.method === 'GET' && req.url === '/healthz') return json(200, { ok: true });
     if (req.method === 'GET' && ['/', '/RUtour.html'].includes(req.url)) {

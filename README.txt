@@ -11,7 +11,8 @@ RUTOUR_MODEL_URL — полный HTTPS-адрес API Chat Completions.
 RUTOUR_MODEL — идентификатор модели из панели провайдера.
 RUTOUR_MODEL_KEY — секретный ключ модели, сохранённый в настройках хостинга.
 
-Отдельная страница помощника — /assistant.
+Помощник встроен во вкладку /#assistant. Старый адрес /assistant перенаправляет туда.
+Модель загружается автоматически в браузере, с WebGPU или через WebAssembly.
 Главная RuTour — /. В карточках помощника есть переходы к разделам сайта.
 
 В Timeweb Cloud выберите Backend и Node.js в App Platform, подключите

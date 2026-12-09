@@ -24,44 +24,104 @@ function conciergePrompt() {
 }
 const conciergeBrowserModel = 'Qwen2.5-0.5B-Instruct-q4f32_1-MLC';
 let conciergeEngine = null;
-let conciergeModelLoading = false;
 let conciergeModelStatus = '';
 
 function conciergeModelControls() {
- const label = jt('Включить генеративный ИИ','Enable generative AI','启用生成式 AI');
- const status = conciergeModelStatus || (navigator.gpu
-  ? jt('При первом запуске браузер загрузит модель.','The browser downloads the model on first use.','首次使用时浏览器会下载模型。')
-  : jt('Для генерации нужен WebGPU. Подбор из афиши доступен.','WebGPU is required for generation. Catalogue answers are available.','生成需要 WebGPU，仍可使用目录。'));
- return `<div><button id="enableConciergeModel" class="btn secondary" type="button" ${(!navigator.gpu||conciergeModelLoading||conciergeEngine)?'disabled':''} ${conciergeEngine?'hidden':''}>${label}</button><p id="conciergeModelStatus" class="tiny" role="status">${esc(status)}</p></div>`;
+ const status = conciergeModelStatus || jt('Подготавливаю ИИ…','Preparing AI…','正在准备 AI…');
+ return `<p id="conciergeModelStatus" style="color:#e0edf5" role="status">${esc(status)}</p>`;
+}
+
+async function startConciergeGPU(setProgress) {
+ if(!navigator.gpu)throw new Error('WebGPU unavailable');
+ const {CreateMLCEngine}=await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm');
+ const model=await CreateMLCEngine(conciergeBrowserModel,{
+  initProgressCallback:({progress})=>setProgress(progress*100),
+ },{context_window_size:2048});
+ return {
+  async generate(messages,onText){
+   const stream=await model.chat.completions.create({
+    model:conciergeBrowserModel,messages,temperature:0.1,max_tokens:32,stream:true,
+   });
+   for await(const part of stream)onText(part.choices[0]?.delta?.content??'');
+  },
+  cancel:()=>model.interruptGenerate(),
+ };
+}
+
+function startConciergeCPU(setProgress) {
+ return new Promise((resolve,reject)=>{
+  const worker=new Worker('/concierge-cpu-worker.mjs',{type:'module'});
+  let current;
+  let requestId=0;
+  let ready=false;
+  worker.onerror=error=>{
+   if(ready){
+    current?.reject(error);
+    current=undefined;
+   }else{
+    worker.terminate();
+    reject(error);
+   }
+  };
+  worker.onmessage=({data})=>{
+   if(data.type==='progress')setProgress(data.value);
+   if(data.type==='loadError'){
+    worker.terminate();
+    reject(new Error(data.message));
+   }
+   if(data.type==='ready'){
+    ready=true;
+    resolve({
+     generate(messages,onText){
+      if(current)return Promise.reject(new Error('Model is still working'));
+      return new Promise((resolve,reject)=>{
+       current={id:++requestId,onText,resolve,reject};
+       worker.postMessage({type:'generate',id:current.id,messages});
+      });
+     },
+     cancel:()=>worker.postMessage({type:'cancel'}),
+    });
+   }
+   if(current&&data.id===current.id){
+    if(data.type==='text')current.onText(data.text);
+    if(data.type==='done'||data.type==='generationError'){
+     const job=current;
+     current=undefined;
+     if(data.type==='done')job.resolve();
+     else job.reject(new Error('CPU generation failed'));
+    }
+   }
+  };
+  worker.postMessage({type:'load'});
+ });
 }
 
 async function enableConciergeModel() {
- if(conciergeEngine||conciergeModelLoading||!navigator.gpu)return;
- conciergeModelLoading=true;
  const setStatus=text=>{
   conciergeModelStatus=text;
   const node=$('#conciergeModelStatus');
   if(node)node.textContent=text;
  };
- $('#enableConciergeModel').disabled=true;
- setStatus(jt('Загружаю модель…','Loading the model…','正在加载模型…'));
+ const loading=percentage=>setStatus(jt('Загрузка модели','Loading model','正在加载模型')+' '+Math.round(percentage)+'%');
  try {
-  const {CreateMLCEngine}=await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm');
-  conciergeEngine=await CreateMLCEngine(conciergeBrowserModel,{
-   initProgressCallback:({progress})=>setStatus(jt('Загрузка модели','Loading model','正在加载模型')+' '+Math.round(progress*100)+'%'),
-  },{context_window_size:2048});
+  if(navigator.gpu){
+   try {
+    conciergeEngine=await startConciergeGPU(loading);
+   }catch{
+    // GPUs can be unavailable even when the browser exposes the WebGPU API.
+   }
+  }
+  if(!conciergeEngine){
+   setStatus(jt('Подготавливаю ИИ на процессоре…','Preparing AI on the CPU…','正在通过 CPU 准备 AI…'));
+   conciergeEngine=await startConciergeCPU(loading);
+  }
   setStatus(jt('ИИ готов. Ответы генерируются в этом браузере.','AI is ready. Answers are generated in this browser.','AI 已就绪，回答在浏览器中生成。'));
  } catch {
-  setStatus(jt('Модель не загрузилась. Попробуйте ещё раз или воспользуйтесь афишей.','The model did not load. Retry or use the catalogue.','模型未加载，请重试或使用目录。'));
- } finally {
-  conciergeModelLoading=false;
-  const button=$('#enableConciergeModel');
-  if(button){
-   button.hidden=Boolean(conciergeEngine);
-   button.disabled=Boolean(conciergeEngine);
-  }
+  setStatus(jt('Модель не загрузилась. Афиша и навигация доступны.','The model did not load. The catalogue is available.','模型未加载，仍可使用目录。'));
  }
 }
+
+queueMicrotask(enableConciergeModel);
 
 async function generateConciergeText(question, message, history, controller) {
  const facts=message.eventIds.slice(0,2).map(id=>{
@@ -79,29 +139,29 @@ async function generateConciergeText(question, message, history, controller) {
  let cancel;
  let interrupted=false;
  const generate=async()=>{
-  const stream=await conciergeEngine.chat.completions.create({
-   model:conciergeBrowserModel,
-   messages:[{role:'system',content:`RuTour guide. Reply in ${language}. ${instruction}`},{role:'user',content:input}],
-   temperature:0.1,max_tokens:32,stream:true,
-  });
   let text='';
-  for await(const part of stream){
-   if(interrupted||controller.signal.aborted)return '';
-   text+=part.choices[0]?.delta?.content??'';
-   const sentence=text.match(/^[^.!?]+[.!?](?=\s|$)/u)?.[0].trim();
-   if(sentence&&sentence.length>=18)return sentence;
-   const node=$('[data-concierge-ai-pending]');
-   if(node&&text.trim())node.textContent=text.trim();
-  }
-  return /[.!?]$/u.test(text.trim())?text.trim():'';
+  let completed='';
+  await conciergeEngine.generate(
+   [{role:'system',content:`RuTour guide. Reply in ${language}. ${instruction}`},{role:'user',content:input}],
+   chunk=>{
+    if(interrupted||controller.signal.aborted||completed)return;
+    text+=chunk;
+    completed=text.match(/^.{18,}?[.!?](?=\s|$)/u)?.[0].trim()||'';
+    const node=$('[data-concierge-ai-pending]');
+    if(node&&text.trim())node.textContent=text.trim();
+    if(completed)conciergeEngine.cancel();
+   },
+  );
+  return completed||(/[.!?]$/u.test(text.trim())?text.trim():'');
  };
+
  try {
   return await Promise.race([
    generate(),
    new Promise(resolve=>{
     cancel=()=>{
      interrupted=true;
-     conciergeEngine.interruptGenerate();
+     conciergeEngine.cancel();
      resolve('');
     };
     timer=setTimeout(cancel,47000);
@@ -285,7 +345,6 @@ function bindConciergeActions() {
  $('#editConciergeWalk').onclick=()=>{walkSelection=conciergeRoute.filter(id=>stops.some(p=>p.id===id));walkBuilderOpen=true;go('routes');};
 }
 function bindConcierge() {
- $('#enableConciergeModel').onclick=enableConciergeModel;
  $('#assistantForm').onsubmit=e=>{e.preventDefault();if(conciergeRequest)return;const q=$('#assistantQuestion').value;$('#assistantQuestion').value='';answerConcierge(q);};
  $('#resetConcierge').onclick=()=>{conciergeRequest?.abort();conciergeRequest=null;conciergeMessages=[];conciergeRoute=[];refreshConcierge();};
  bindConciergeActions();
