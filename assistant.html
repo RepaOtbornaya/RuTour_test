@@ -144,6 +144,9 @@ async function ask(question) {
     for (const key of result.pageIds) {
       if (Object.hasOwn(pageLabels,key)) addCard(box, pageLabels[key], '/#' + (key === 'events' ? 'news' : key));
     }
+    for (const link of result.links ?? []) {
+      if (link.url === 'https://flotilla-radisson.ru/') addCard(box, link.label, link.url);
+    }
     history.push({role:'user',text:question},{role:'assistant',text:result.answer,eventIds:result.eventIds});
     if (engine && result.matchEvent) {
       const match = document.createElement('p');

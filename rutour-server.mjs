@@ -3,6 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
 const html = await readFile(new URL('./RUtour.html', import.meta.url), 'utf8');
+const conciergeSource = await readFile(new URL('./site-concierge.js', import.meta.url), 'utf8');
+const siteHtml = html.replace(/\/\/ --- features\/concierge\.js ---[\s\S]*?(?=\/\/ --- boot\.js ---)/,
+  () => conciergeSource + '\n\n');
 const readCatalogue = name => JSON.parse(html.match(new RegExp(`^const ${name} = (\\[.*\\]);$`, 'm'))[1]);
 const catalogue = [...new Map([...readCatalogue('stops'), ...readCatalogue('places')]
   .filter(place => place.region === 'moscow')
@@ -127,6 +130,36 @@ function catalogueAnswer(input, question, fallback = false) {
   // Direct catalogue answers use the interface's Russian and English copy.
   if (!['ru', 'en'].includes(input.language)) return null;
   const isRussian = input.language === 'ru';
+  const itinerary = (text, placeIds, eventIds = []) =>
+    ({ ...result(text, ['routes'], eventIds, placeIds), itinerary: true });
+  if (/теплоход|речн.{0,14}прогул|круиз|boat|river cruise/iu.test(question)) {
+    return {
+      ...result(isRussian
+        ? 'Выбери дату прогулки у оператора. На его сайте можно проверить рейс, причал и купить билеты.'
+        : 'Choose a date with the cruise operator and check the departure pier and tickets.', ['tours']),
+      links: [{url: 'https://flotilla-radisson.ru/', label: isRussian ? 'Расписание и билеты у оператора' : 'Cruise schedule and tickets'}],
+    };
+  }
+  if (/зим(?:а|у|ой|н)|\bwinter\b/iu.test(question) && !eventTerms.test(question)) {
+    const festival = events.find(item => item.id === 4001 && item.eventEnd >= moscowDate.format(new Date()));
+    const text = isRussian
+      ? 'Зимой в Москве можно прогуляться по ВДНХ и зайти в музей космонавтики, чтобы согреться. Начни у главного входа ВДНХ.'
+      : 'For a winter walk, start at the VDNKh entrance and warm up at the Museum of Cosmonautics.';
+    return itinerary(text, ['gate', 'vdnh', 'cosmos'], festival ? [festival.id] : []);
+  }
+  if (/впервые.{0,18}москв|пешеходн.{0,16}маршрут.{0,14}центр|first.{0,16}(?:in )?moscow|walk.{0,20}city cent/iu.test(question)) {
+    return itinerary(isRussian
+      ? 'Начни в Александровском саду, пройди через Красную площадь и закончи прогулку в Зарядье.'
+      : 'Start at Alexander Garden, walk through Red Square, and finish at Zaryadye.', ['alex', 'red', 'zaryadye']);
+  }
+  if (/^(?:сегодня|today)[?! .]*$/iu.test(question)) {
+    const today = moscowDate.format(new Date());
+    const hits = matchingEvents(question, { today, ...dateHints(today) }).slice(0, 5);
+    return result(hits.length
+      ? (isRussian ? 'Вот что есть сегодня в афише RuTour.' : 'Here is what RuTour lists for today.')
+      : (isRussian ? 'На сегодня в афише RuTour пока нет событий.' : 'RuTour has no listings for today.'),
+    ['events'], hits.map(item => item.id));
+  }
   const previous = Array.isArray(input.history) ? input.history.slice(-6) : [];
   const previousCards = previous.findLast(turn => turn?.role === 'assistant' && Array.isArray(turn.eventIds) && turn.eventIds.length);
   const previousEvents = selectIds(previousCards?.eventIds, catalogueEventIds, 5);
@@ -325,7 +358,7 @@ export function createRUtourServer(config) {
     }
     if (req.method === 'GET' && req.url === '/healthz') return json(200, { ok: true });
     if (req.method === 'GET' && ['/', '/RUtour.html'].includes(req.url)) {
-      return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+      return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(siteHtml);
     }
     if (req.method !== 'POST' || req.url !== '/api/concierge') return json(404, { error: 'Not found' });
     const expectedOrigin = publicOrigin?.origin ?? `http://${req.headers.host}`;
