@@ -1,10 +1,10 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
+import { renderModel, startRenderModel } from './render-model.mjs';
 
 const html = await readFile(new URL('./RUtour.html', import.meta.url), 'utf8');
 const conciergeSource = await readFile(new URL('./site-concierge.js', import.meta.url), 'utf8');
-const conciergeCPUWorker = await readFile(new URL('./concierge-cpu-worker.mjs', import.meta.url), 'utf8');
 const siteHtml = html.replace(/\/\/ --- features\/concierge\.js ---[\s\S]*?(?=\/\/ --- boot\.js ---)/,
   () => conciergeSource + '\n\n');
 const readCatalogue = name => JSON.parse(html.match(new RegExp(`^const ${name} = (\\[.*\\]);$`, 'm'))[1]);
@@ -13,6 +13,8 @@ const catalogue = [...new Map([...readCatalogue('stops'), ...readCatalogue('plac
   .map(place => [place.id, place])).values()];
 const events = readCatalogue('NEWS').filter(event => event.verified && event.eventStart && event.eventEnd);
 const catalogueEventIds = new Set(events.map(event => event.id));
+const catalogueById = new Map(catalogue.map(place => [place.id, place]));
+const practicalQuestion = /билет|стоим|цена|адрес|расписан|виза|въезд|ticket|price|venue|schedule|visa/iu;
 const sections = {
   home: 'Homepage',
   events: 'Moscow events, exhibitions, concerts, festivals',
@@ -220,6 +222,54 @@ function catalogueAnswer(input, question, fallback = false) {
     : 'Ask about an event, date, or section of RuTour. For example: “What exhibitions are on tomorrow?”', ['events', 'routes']);
 }
 
+async function explainCatalogue(input, question, answer, config) {
+  const index = languages.indexOf(input.language);
+  const facts = answer?.eventIds.slice(0, 2).flatMap(id => {
+    const event = events.find(item => item.id === id);
+    if (!event) return [];
+    const summary = (event.summary[index] || event.summary[1]).slice(0, 150);
+    return [answer.eventIds.length === 1 ? summary : `${event.title[index] || event.title[1]}. ${summary}`];
+  }) ?? [];
+  for (const id of answer?.placeIds.slice(0, 3) ?? []) {
+    const place = catalogueById.get(id);
+    if (place) facts.push(place.name[index] || place.name[1]);
+  }
+  const previous = /^(?:а |and |what about)/iu.test(question) && Array.isArray(input.history)
+    ? input.history.slice(-6).findLast(turn => turn?.role === 'user' && typeof turn.text === 'string')?.text.slice(0, 90)
+    : '';
+  const note = answer && !answer.fallback && !answer.eventIds.length ? answer.answer : '';
+  const reference = [...facts, note].filter(Boolean).join('\n');
+  const instruction = input.language === 'ru'
+    ? (reference
+      ? 'Ответь по-русски одним коротким предложением по справке. Не выдумывай факты.'
+      : 'Ты помощник туриста в Москве. Уточни, интересуют ли туриста события на определённую дату или прогулка. Задай только один короткий вопрос.')
+    : (reference
+      ? `Reply in ${languageNames.of(input.language)} in one brief sentence using only the reference.`
+      : `In ${languageNames.of(input.language)}, ask the tourist one short clarifying question about exploring Moscow or its events.`);
+  const prompt = [instruction,
+    reference && `${input.language === 'ru' ? 'Справка' : 'Reference'}: ${reference}`,
+    previous && `${input.language === 'ru' ? 'До этого' : 'Previous question'}: ${previous}`,
+    `${input.language === 'ru' ? 'Вопрос' : 'Question'}: ${question}`]
+    .filter(Boolean).join('\n\n');
+  const result = await fetch(config.url, {
+    method: 'POST',
+    headers: { ...(config.key ? { Authorization: `Bearer ${config.key}` } : {}), 'Content-Type': 'application/json' },
+    redirect: 'error',
+    signal: AbortSignal.timeout(config.bundled ? 26_000 : 14_000),
+    body: JSON.stringify({
+      model: config.model, temperature: 0.1, max_tokens: 42, stream: false,
+      messages: [{ role: 'user', content: prompt }],
+    }),
+  });
+  if (!result.ok) throw new Error(`Model request returned HTTP ${result.status}`);
+  const content = (await result.json()).choices?.[0]?.message?.content;
+  const text = typeof content === 'string'
+    ? content.trim().replace(/^(?:справка|ответ|reference|answer):\s*/iu, '').match(/^[^\n]{12,500}?[.!?](?=\s|$)/u)?.[0] : '';
+  if (!text || (!reference && !text.endsWith('?')) || /https?:|[<>]|(?:пожалуйста,? )?предоставьте|please provide/iu.test(text) ||
+      (input.language === 'ru' && !/[А-Яа-яЁё]{3}/u.test(text))) return '';
+  return text;
+}
+
 export async function generateAnswer(input, config, request = fetch) {
   const question = typeof input?.question === 'string' ? input.question.trim() : '';
   const languageIndex = languages.indexOf(input?.language);
@@ -344,11 +394,6 @@ export function createRUtourServer(config) {
     if (!publicOrigin && !/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(req.headers.host ?? '')) {
       return json(403, { error: 'Local access only' });
     }
-    if (req.method === 'GET' && req.url === '/concierge-cpu-worker.mjs') {
-      return res.writeHead(200, {
-        'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache',
-      }).end(conciergeCPUWorker);
-    }
     if (req.method === 'GET' && req.url === '/assistant') {
       return res.writeHead(302, { Location: '/#assistant', 'Cache-Control': 'no-store' }).end();
     }
@@ -356,7 +401,8 @@ export function createRUtourServer(config) {
     if (req.method === 'GET' && ['/', '/RUtour.html'].includes(req.url)) {
       return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(siteHtml);
     }
-    if (req.method !== 'POST' || req.url !== '/api/concierge') return json(404, { error: 'Not found' });
+    const explanation = req.url === '/api/concierge/explain';
+    if (req.method !== 'POST' || (!explanation && req.url !== '/api/concierge')) return json(404, { error: 'Not found' });
     const expectedOrigin = publicOrigin?.origin ?? `http://${req.headers.host}`;
     if ((publicOrigin || req.headers.origin) && req.headers.origin !== expectedOrigin) {
       return json(403, { error: 'Origin not allowed' });
@@ -376,18 +422,25 @@ export function createRUtourServer(config) {
       const question = typeof input?.question === 'string' ? input.question.trim() : '';
       if (!question || question.length > 600 || !languages.includes(input.language)) return json(400, { error: 'Invalid question or language' });
       const direct = catalogueAnswer(input, question);
-      if (direct) return json(200, direct);
+      const mayExplain = modelConfigured && !practicalQuestion.test(question) &&
+        !direct?.links?.length && !direct?.pageIds.includes('prepare');
+      if (!explanation && direct) return json(200, { ...direct, mayExplain });
       const fallback = () => {
         const answer = catalogueAnswer(input, question, true);
-        return answer ? json(200, answer) : json(503, { error: 'Model unavailable' });
+        return answer ? json(200, { ...answer, mayExplain }) : json(503, { error: 'Model unavailable' });
       };
-      if (!modelConfigured || active >= (isLocalModel(config.url) ? 1 : 2) || requests >= 20) return fallback();
+      const atCapacity = active >= (isLocalModel(config.url) ? 1 : 2) || requests >= 20;
+      if (explanation && (!mayExplain || atCapacity)) return json(200, { answer: '' });
+      if (!explanation && (!modelConfigured || config.bundled || atCapacity)) return fallback();
       active++;
       requests++;
       try {
+        if (explanation) {
+          return json(200, { answer: await explainCatalogue(input, question, direct ?? catalogueAnswer(input, question, true), config) });
+        }
         return json(200, await generateAnswer(input, config));
       } catch {
-        return fallback();
+        return explanation ? json(200, { answer: '' }) : fallback();
       } finally {
         active--;
       }
@@ -400,12 +453,14 @@ export function createRUtourServer(config) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const publicOrigin = process.env.RUTOUR_PUBLIC_ORIGIN;
   const port = Number(process.env.PORT || process.env.RUTOUR_PORT || 8787);
-  createRUtourServer({
-    publicOrigin,
+  const bundled = process.env.RENDER === 'true' && process.platform === 'linux' && process.arch === 'x64' && !process.env.RUTOUR_MODEL_URL;
+  const config = bundled ? renderModel : {
     url: process.env.RUTOUR_MODEL_URL,
     key: process.env.RUTOUR_MODEL_KEY,
     model: process.env.RUTOUR_MODEL,
-  }).listen(port, publicOrigin ? '0.0.0.0' : '127.0.0.1').on('listening', function () {
+  };
+  createRUtourServer({ ...config, publicOrigin }).listen(port, publicOrigin ? '0.0.0.0' : '127.0.0.1').on('listening', function () {
     console.log(`RUtour: ${publicOrigin ?? `http://127.0.0.1:${this.address().port}`}/`);
+    if (bundled) void startRenderModel();
   });
 }

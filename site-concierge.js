@@ -22,160 +22,8 @@ function openConcierge(question) { go('assistant'); if(question) answerConcierge
 function conciergePrompt() {
  return jt('Чем помочь?', 'How can I help?', '需要什么帮助？', 'كيف أساعدك؟', 'मैं आपकी क्या मदद करूँ?', 'Comment vous aider ?', 'Nasıl yardımcı olabilirim?');
 }
-const conciergeBrowserModel = 'Qwen2.5-0.5B-Instruct-q4f32_1-MLC';
-let conciergeEngine = null;
-let conciergeModelStatus = '';
-
-function conciergeModelControls() {
- const status = conciergeModelStatus || jt('Подготавливаю ИИ…','Preparing AI…','正在准备 AI…');
- return `<p id="conciergeModelStatus" style="color:#e0edf5" role="status">${esc(status)}</p>`;
-}
-
-async function startConciergeGPU(setProgress) {
- if(!navigator.gpu)throw new Error('WebGPU unavailable');
- const {CreateMLCEngine}=await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm');
- const model=await CreateMLCEngine(conciergeBrowserModel,{
-  initProgressCallback:({progress})=>setProgress(progress*100),
- },{context_window_size:2048});
- return {
-  async generate(messages,onText){
-   const stream=await model.chat.completions.create({
-    model:conciergeBrowserModel,messages,temperature:0.1,max_tokens:32,stream:true,
-   });
-   for await(const part of stream)onText(part.choices[0]?.delta?.content??'');
-  },
-  cancel:()=>model.interruptGenerate(),
- };
-}
-
-function startConciergeCPU(setProgress) {
- return new Promise((resolve,reject)=>{
-  const worker=new Worker('/concierge-cpu-worker.mjs',{type:'module'});
-  let current;
-  let requestId=0;
-  let ready=false;
-  worker.onerror=error=>{
-   if(ready){
-    current?.reject(error);
-    current=undefined;
-   }else{
-    worker.terminate();
-    reject(error);
-   }
-  };
-  worker.onmessage=({data})=>{
-   if(data.type==='progress')setProgress(data.value);
-   if(data.type==='loadError'){
-    worker.terminate();
-    reject(new Error(data.message));
-   }
-   if(data.type==='ready'){
-    ready=true;
-    resolve({
-     generate(messages,onText){
-      if(current)return Promise.reject(new Error('Model is still working'));
-      return new Promise((resolve,reject)=>{
-       current={id:++requestId,onText,resolve,reject};
-       worker.postMessage({type:'generate',id:current.id,messages});
-      });
-     },
-     cancel:()=>worker.postMessage({type:'cancel'}),
-    });
-   }
-   if(current&&data.id===current.id){
-    if(data.type==='text')current.onText(data.text);
-    if(data.type==='done'||data.type==='generationError'){
-     const job=current;
-     current=undefined;
-     if(data.type==='done')job.resolve();
-     else job.reject(new Error('CPU generation failed'));
-    }
-   }
-  };
-  worker.postMessage({type:'load'});
- });
-}
-
-async function enableConciergeModel() {
- const setStatus=text=>{
-  conciergeModelStatus=text;
-  const node=$('#conciergeModelStatus');
-  if(node)node.textContent=text;
- };
- const loading=percentage=>setStatus(jt('Загрузка модели','Loading model','正在加载模型')+' '+Math.round(percentage)+'%');
- try {
-  if(navigator.gpu){
-   try {
-    conciergeEngine=await startConciergeGPU(loading);
-   }catch{
-    // GPUs can be unavailable even when the browser exposes the WebGPU API.
-   }
-  }
-  if(!conciergeEngine){
-   setStatus(jt('Подготавливаю ИИ на процессоре…','Preparing AI on the CPU…','正在通过 CPU 准备 AI…'));
-   conciergeEngine=await startConciergeCPU(loading);
-  }
-  setStatus(jt('ИИ готов. Ответы генерируются в этом браузере.','AI is ready. Answers are generated in this browser.','AI 已就绪，回答在浏览器中生成。'));
- } catch {
-  setStatus(jt('Модель не загрузилась. Афиша и навигация доступны.','The model did not load. The catalogue is available.','模型未加载，仍可使用目录。'));
- }
-}
-
-queueMicrotask(enableConciergeModel);
-
-async function generateConciergeText(question, message, history, controller) {
- const facts=message.eventIds.slice(0,2).map(id=>{
-  const event=NEWS.find(item=>item.id===id);
-  return loc(event.title)+': '+loc(event.summary);
- }).concat(message.placeIds.slice(0,3).map(id=>shortPlaceName(cataloguePlace(id))));
- const language=new Intl.DisplayNames(['en'],{type:'language'}).of(lang);
- const instruction=facts.length
-  ? 'Use only these facts. Give one short, complete sentence.'
-  : 'Ask one short clarifying question about RuTour events, walks or site sections.';
- const priorQuestion=/^(?:а |and |what about)/iu.test(question)
-  ? history.findLast(turn=>turn.role==='user')?.text.slice(0,100) : '';
- const input=[priorQuestion,question,...facts].filter(Boolean).join('\n');
- let timer;
- let cancel;
- let interrupted=false;
- const generate=async()=>{
-  let text='';
-  let completed='';
-  await conciergeEngine.generate(
-   [{role:'system',content:`RuTour guide. Reply in ${language}. ${instruction}`},{role:'user',content:input}],
-   chunk=>{
-    if(interrupted||controller.signal.aborted||completed)return;
-    text+=chunk;
-    completed=text.match(/^.{18,}?[.!?](?=\s|$)/u)?.[0].trim()||'';
-    const node=$('[data-concierge-ai-pending]');
-    if(node&&text.trim())node.textContent=text.trim();
-    if(completed)conciergeEngine.cancel();
-   },
-  );
-  return completed||(/[.!?]$/u.test(text.trim())?text.trim():'');
- };
-
- try {
-  return await Promise.race([
-   generate(),
-   new Promise(resolve=>{
-    cancel=()=>{
-     interrupted=true;
-     conciergeEngine.cancel();
-     resolve('');
-    };
-    timer=setTimeout(cancel,47000);
-    controller.signal.addEventListener('abort',cancel,{once:true});
-   }),
-  ]);
- } finally {
-  clearTimeout(timer);
-  if(cancel)controller.signal.removeEventListener('abort',cancel);
- }
-}
-
 function conciergePage() {
- return `<div class="wrap journey-workspace"><div class="concierge-layout"><aside class="concierge-intro"><p class="kicker">RUTOUR ASSISTANT</p><h2>${t('concierge')}</h2><p>${conciergeIntro()}</p>${conciergeModelControls()}<div class="question-chips vertical">${['eventToday','prepare','arrival','centerWalk','boatTrip'].map(k=>`<button data-ask="${k}">${t(k)}</button>`).join('')}</div><div class="dialoglinks"><button class="plain" id="resetConcierge">${t('routeReset')}</button></div></aside><section class="concierge-conversation"><div id="conciergeMessages" class="conversation" role="log" aria-live="polite" aria-relevant="additions">${conciergeConversation()}</div><form id="assistantForm" class="ask-form"><label class="sr-only" for="assistantQuestion">${conciergePrompt()}</label><input id="assistantQuestion" maxlength="600" placeholder="${conciergePrompt()}" required autocomplete="off"><button class="btn" type="submit" ${conciergeRequest?"disabled":""}>${jt('Отправить','Send','发送','إرسال','भेजें','Envoyer','Gönder')}</button></form></section></div><section id="conciergeRoute">${conciergeRouteMarkup()}</section></div>`;
+ return `<div class="wrap journey-workspace"><div class="concierge-layout"><aside class="concierge-intro"><p class="kicker">RUTOUR ASSISTANT</p><h2>${t('concierge')}</h2><p>${conciergeIntro()}</p><div class="question-chips vertical">${['eventToday','prepare','arrival','centerWalk','boatTrip'].map(k=>`<button data-ask="${k}">${t(k)}</button>`).join('')}</div><div class="dialoglinks"><button class="plain" id="resetConcierge">${t('routeReset')}</button></div></aside><section class="concierge-conversation"><div id="conciergeMessages" class="conversation" role="log" aria-live="polite" aria-relevant="additions">${conciergeConversation()}</div><form id="assistantForm" class="ask-form"><label class="sr-only" for="assistantQuestion">${conciergePrompt()}</label><input id="assistantQuestion" maxlength="600" placeholder="${conciergePrompt()}" required autocomplete="off"><button class="btn" type="submit" ${conciergeRequest?"disabled":""}>${jt('Отправить','Send','发送','إرسال','भेजें','Envoyer','Gönder')}</button></form></section></div><section id="conciergeRoute">${conciergeRouteMarkup()}</section></div>`;
 }
 function conciergeConversation() {
  return conciergeMessages.length ? conciergeMessages.map(m=>`<div class="chat-message ${m.role}"><span class="tiny">${m.role==='user'?jt('Вы','You','您','أنت','आप','Vous','Siz'):'RUtour'}</span>${m.role==='user'?`<p>${esc(m.text)}</p>`:`${m.fallback?`<p class="note">${jt('ИИ сейчас недоступен. Ответ из каталога RuTour.','AI is currently unavailable. Answer from the RuTour catalogue.','AI 暂不可用。以下是 RuTour 目录中的信息。')}</p>`:''}${conciergeResponseMarkup(m)}`}</div>`).join('') : `<div class="chat-welcome"><span class="assistant-mark" aria-hidden="true">✦</span><h2>${conciergePrompt()}</h2><p>${jt('Составим прогулку, найдём событие или разберёмся с поездкой. Выберите пример или напишите свой запрос.','Plan a walk, find an event or prepare for your trip. Choose an example or type your request.','规划散步、查找活动或准备旅程。请选择示例，或输入您的需求。')}</p></div>`;
@@ -221,39 +69,42 @@ async function answerConcierge(question) {
  }));
  conciergeMessages.push({role:'user',text:question},{role:'assistant',kind:'pending'});
  refreshConcierge();
- const timer=setTimeout(()=>controller.abort(),68000);
+ const timer=setTimeout(()=>controller.abort(),60000);
+ const options={
+  method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({question,language:lang,history,routeIds:conciergeRoute}),signal:controller.signal,
+ };
  try {
-   const result=await fetch('/api/concierge',{
-     method:'POST',headers:{'Content-Type':'application/json'},
-     body:JSON.stringify({question,language:lang,history,routeIds:conciergeRoute}),signal:controller.signal,
-   });
+   const result=await fetch('/api/concierge',options);
    if(!result.ok)throw new Error('Assistant unavailable');
    const data=await result.json();
    if(conciergeRequest!==controller)return;
    if(typeof data.answer!=='string'||!Array.isArray(data.placeIds))throw new Error('Invalid answer');
    const places=data.placeIds.map(cataloguePlace).filter(place=>place?.region==='moscow');
-   if(data.fallback&&!conciergeEngine&&['boat','winter','center','museum','parks','directions','add','remove','short','replace'].includes(conciergeIntent(question))){
+   const intent=conciergeIntent(question);
+   if(data.fallback&&(['directions','add','remove','short','replace'].includes(intent)||
+      (!data.mayExplain&&['boat','winter','center','museum','parks'].includes(intent)))){
     conciergeMessages.splice(-2);
     return answerFromCatalogue(question);
    }
    const placeIds=places.map(place=>place.id);
-   const pageIds=(Array.isArray(data.pageIds)?data.pageIds:[]).filter(id=>Object.hasOwn(conciergePageLabels,id));
+   const pageIds=(Array.isArray(data.pageIds)?data.pageIds:[]).filter(id=>Object.prototype.hasOwnProperty.call(conciergePageLabels,id));
    const eventIds=(Array.isArray(data.eventIds)?data.eventIds:[]).filter(id=>NEWS.some(event=>event.id===id&&event.verified));
    if(data.itinerary&&placeIds.length>=2)conciergeRoute=placeIds;
    const message={role:'assistant',kind:'generated',text:data.answer,placeIds,pageIds,eventIds,links:Array.isArray(data.links)?data.links:[]};
-   const practical=/билет|стоим|цена|адрес|расписан|виза|въезд|ticket|price|venue|schedule|visa/iu.test(question);
-   const mayGenerate=conciergeEngine&&data.source==='catalogue'&&!practical&&
-    !pageIds.includes('prepare')&&!message.links.length;
    conciergeMessages[conciergeMessages.length-1]=message;
    conciergeMessages=conciergeMessages.slice(-20);
-   if(mayGenerate)message.aiPending=true;
+   if(data.mayExplain)message.aiPending=true;
    refreshConcierge();
-   if(mayGenerate){
-    clearTimeout(timer);
+   if(data.mayExplain){
     try {
-     message.aiText=await generateConciergeText(question,message,history,controller);
+     const reply=await fetch('/api/concierge/explain',options);
+     if(reply.ok){
+      const extra=await reply.json();
+      if(typeof extra.answer==='string')message.aiText=extra.answer;
+     }
     } catch {
-     // Keep the catalogue reply if on-device generation fails.
+     // Keep the catalogue reply if server generation fails.
     } finally {
      message.aiPending=false;
      if(conciergeRequest===controller)refreshConcierge();
@@ -307,7 +158,8 @@ function conciergeResponseMarkup(m) {
  if(m.kind==='generated'){
   const events=m.eventIds.map(id=>NEWS.find(event=>event.id===id)).filter(Boolean);
   return `<p style="white-space:pre-line">${m.aiText?`<strong>${jt('Ответ ИИ','AI answer','AI 回答')}</strong><br>`:''}${esc(m.aiText||m.text)}</p>
-    ${m.aiPending?`<p class="note" role="status" data-concierge-ai-pending>${jt('ИИ готовит ответ в браузере…','AI is preparing an answer in the browser…','AI 正在浏览器中准备回答…')}</p>`:''}
+    ${m.aiText&&m.aiText!==m.text&&m.eventIds.length?`<p>${esc(m.text)}</p>`:''}
+    ${m.aiPending?`<p class="note" role="status" data-concierge-ai-pending>${jt('ИИ дополняет ответ…','AI is adding to the answer…','AI 正在补充回答…')}</p>`:''}
     ${events.length?conciergeEventLinks(events):''}
     <div class="dialoglinks">${m.pageIds.map(pageAction).join('')}${m.links.filter(link=>link.url==='https://flotilla-radisson.ru/').map(link=>ext(link.url,esc(link.label),'btn secondary')).join('')}${m.placeIds.map(id=>`<button class="btn secondary" data-place="${esc(id)}">${esc(shortPlaceName(cataloguePlace(id)))}</button>`).join('')}</div>`;
  }

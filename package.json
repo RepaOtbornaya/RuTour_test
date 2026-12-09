@@ -3,5 +3,8 @@
   "version": "1.0.0",
   "private": true,
   "engines": { "node": ">=22" },
-  "scripts": { "start": "node rutour-server.mjs" }
+  "scripts": {
+    "postinstall": "node render-model.mjs",
+    "start": "node rutour-server.mjs"
+  }
 }
