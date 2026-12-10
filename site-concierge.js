@@ -352,9 +352,9 @@ function conciergeMetroPlanner(planner) {
   'مسار بين محطتين','स्टेशनों के बीच मार्ग','Itinéraire entre deux stations','İstasyonlar arası rota')}"
   style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.75rem;align-items:end;margin-bottom:1rem">
   <label>${jt('Откуда','From','出发站','محطة الانطلاق','प्रस्थान स्टेशन','Départ','Başlangıç')}<input name="metroFrom" list="conciergeMetroStations" value="${esc(planner.from||'')}"
-   placeholder="${jt('Например, Сокол','For example, Сокол','例如 Сокол','مثل Сокол','उदाहरण: Сокол','Par exemple, Сокол','Örneğin Сокол')}" maxlength="100" required style="width:100%"></label>
+   placeholder="${jt('Например, Сокол','For example, Sokol','例如隼鸟','مثل سوكول','उदाहरण: सोकोल','Par exemple, Sokol','Örneğin Sokol')}" maxlength="100" required style="width:100%"></label>
   <label>${jt('Куда','To','到达站','محطة الوصول','गंतव्य स्टेशन','Arrivée','Varış')}<input name="metroTo" list="conciergeMetroStations" value="${esc(planner.to||'')}"
-   placeholder="${jt('Например, Курская','For example, Курская','例如 Курская','مثل Курская','उदाहरण: Курская','Par exemple, Курская','Örneğin Курская')}" maxlength="100" required style="width:100%"></label>
+   placeholder="${jt('Например, Курская','For example, Kurskaya','例如库尔斯克','مثل كورسكايا','उदाहरण: कुर्स्काया','Par exemple, Kourskaïa','Örneğin Kurskaya')}" maxlength="100" required style="width:100%"></label>
   <button type="submit" class="btn">${jt('Построить маршрут','Plan route','规划路线','احسب المسار','मार्ग बनाएँ','Calculer l’itinéraire','Rota oluştur')}</button>
  </form>`;
 }
@@ -474,17 +474,21 @@ function conciergeMetroVariantsMarkup(route) {
    ${ext('https://creativecommons.org/licenses/by-sa/4.0/','CC BY-SA 4.0')}</p>`;
 }
 
-let metroStationsPromise;
+const metroStationsByLanguage=new Map();
 function bindConciergeMetroPlanner() {
  const forms=document.querySelectorAll('.metro-journey-form');
  if(!forms.length)return;
- if(!metroStationsPromise)metroStationsPromise=fetch('/api/metro/stations').then(response=>{
-  if(!response.ok)throw new Error('Station list unavailable');
-  return response.json();
- }).catch(()=>{metroStationsPromise=null;return [];});
- metroStationsPromise.then(names=>{
+ const language=lang;
+ if(!metroStationsByLanguage.has(language)){
+  const stations=fetch('/api/metro/stations?language='+encodeURIComponent(language)).then(response=>{
+   if(!response.ok)throw new Error('Station list unavailable');
+   return response.json();
+  }).catch(()=>{metroStationsByLanguage.delete(language);return [];});
+  metroStationsByLanguage.set(language,stations);
+ }
+ metroStationsByLanguage.get(language).then(names=>{
   const list=$('#conciergeMetroStations');
-  if(list&&Array.isArray(names))list.innerHTML=names.map(name=>`<option value="${esc(name)}"></option>`).join('');
+  if(lang===language&&list&&Array.isArray(names))list.innerHTML=names.map(name=>`<option value="${esc(name)}"></option>`).join('');
  });
  forms.forEach(form=>form.onsubmit=event=>{
   event.preventDefault();

@@ -19,7 +19,7 @@ const siteHtml = html.replace(/^const EMBASSIES = \[.*\];$/m,
   .replace(/\/\/ --- features\/concierge\.js ---[\s\S]*?(?=\/\/ --- boot\.js ---)/, () => conciergeSource + '\n\n')
   .replace(/\/\/ --- boot\.js ---[\s\S]*?(?=\n\}\)\(\);\n<\/script>)/, () => bootSource + '\n');
 const metroSvg = await readFile(new URL('./metro-moscow.svg', import.meta.url));
-const metroStationsJson = JSON.stringify(metroStationChoices);
+const metroStationsJson = new Map(languages.map(language => [language, JSON.stringify(metroStationChoices(language))]));
 const allPlaces = [...new Map([...readCatalogue('stops'), ...readCatalogue('places')]
   .map(place => [place.id, place])).values()];
 const catalogue = allPlaces.filter(place => place.region === 'moscow');
@@ -479,9 +479,10 @@ export function createRUtourServer(config) {
       return res.writeHead(302, { Location: '/#assistant', 'Cache-Control': 'no-store' }).end();
     }
     if (['GET', 'HEAD'].includes(req.method) && req.url === '/healthz') return json(200, { ok: true, revision });
-    if (req.method === 'GET' && req.url === '/api/metro/stations') {
+    if (req.method === 'GET' && req.url?.split('?')[0] === '/api/metro/stations') {
+      const language = new URLSearchParams(req.url.split('?')[1]).get('language');
       return res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=3600' })
-        .end(metroStationsJson);
+        .end(metroStationsJson.get(language) ?? metroStationsJson.get('ru'));
     }
     if (['GET', 'HEAD'].includes(req.method) && req.url?.split('?')[0] === metroAsset.split('?')[0]) {
       return res.writeHead(200, {
