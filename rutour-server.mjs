@@ -260,18 +260,38 @@ async function explainCatalogue(input, question, answer, config) {
   const prompt = [instruction, previous && `${input.language === 'ru' ? 'До этого' : 'Previous question'}: ${previous}`,
     ...(isGuide ? [questionLine, referenceLine, input.language === 'ru' ? 'Совет туристу:' : 'Travel advice:'] : [referenceLine, questionLine])]
     .filter(Boolean).join('\n\n');
+  const options = config.bundled && answer?.guideOptions;
+  const completion = options ? {
+    max_tokens: 26,
+    response_format: {
+      type: 'json_object',
+      schema: {
+        type: 'object', additionalProperties: false, required: ['id'],
+        properties: { id: { enum: options.map(option => option.id) } },
+      },
+    },
+    messages: [{ role: 'user', content: [
+      'Choose the best listed destination for the visitor. Return JSON with the chosen id.',
+      question.slice(0, 260), previous,
+      ...options.map(option => `${option.id}: ${option.name}. ${option.fact}`),
+    ].filter(Boolean).join('\n') }],
+  } : {
+    max_tokens: reference ? 66 : 38,
+    messages: [{ role: 'user', content: prompt }],
+  };
   const result = await fetch(config.url, {
     method: 'POST',
     headers: { ...(config.key ? { Authorization: `Bearer ${config.key}` } : {}), 'Content-Type': 'application/json' },
     redirect: 'error',
     signal: AbortSignal.timeout(config.bundled ? 26_000 : 14_000),
-    body: JSON.stringify({
-      model: config.model, temperature: 0.1, max_tokens: reference ? 66 : 38, stream: false,
-      messages: [{ role: 'user', content: prompt }],
-    }),
+    body: JSON.stringify({ model: config.model, temperature: 0.1, stream: false, ...completion }),
   });
   if (!result.ok) throw new Error(`Model request returned HTTP ${result.status}`);
   const content = (await result.json()).choices?.[0]?.message?.content;
+  if (options) {
+    const choice = JSON.parse(content);
+    return options.find(option => option.id === choice?.id)?.advice ?? '';
+  }
   const text = typeof content === 'string'
     ? content.trim().replace(/^(?:справка|ответ|совет(?: туристу)?|reference|answer|travel advice):\s*/iu, '')
       .match(/[^\n.!?]+[.!?](?=\s|$)/gu)?.slice(0, 2).join(' ').trim() : '';
@@ -457,7 +477,10 @@ export function createRUtourServer(config) {
       const mayExplain = modelConfigured && !practicalQuestion.test(question) &&
         !direct?.pageIds.includes('prepare') && !direct?.attachment &&
         (direct?.source === 'guide' ? Boolean(direct.canExplain) : !direct?.links?.length);
-      if (!explanation && direct) return json(200, { ...direct, mayExplain });
+      if (!explanation && direct) {
+        const { guideOptions, canExplain, ...reply } = direct;
+        return json(200, { ...reply, mayExplain });
+      }
       const fallback = () => {
         const answer = catalogueAnswer(input, question, true);
         return answer ? json(200, { ...answer, mayExplain }) : json(503, { error: 'Model unavailable' });

@@ -30,6 +30,7 @@ const guides = [
     id: 'walk', topic: 'walk', region: 'moscow', match: /красн\p{L}* площад|кремл|зарядь|один день.{0,16}москв|central moscow|red square|kremlin|zaryadye/iu,
     name: ['Исторический центр', 'Historic centre'],
     summary: ['Александровский сад, Красная площадь и Зарядье.', 'Alexander Garden, Red Square and Zaryadye.'],
+    advice: ['Если вы в Москве впервые, выберите исторический центр. Эти места удобно объединить в одну прогулку.', 'Choose the historic centre for your first visit. You can combine these sights in a single walk.'],
     text: ['Для первой прогулки начните у Александровского сада, выйдите к Красной площади и закончите в Зарядье у Москвы-реки.',
       'Start at Alexander Garden, walk to Red Square, then finish at Zaryadye by the Moscow River.'],
     placeIds: ['alex', 'red', 'zaryadye'], url: 'https://www.zaryadyepark.ru/',
@@ -38,6 +39,7 @@ const guides = [
     id: 'parks', topic: 'nature', region: 'moscow', match: /парк горьк|нескучн|музеон|парк\p{L}* (?:в москв|москв)|на природе.{0,20}москв|gorky park|moscow parks/iu,
     name: ['Парки и набережная', 'Parks and river walks'],
     summary: ['«Музеон», Парк Горького и Нескучный сад вдоль Москвы-реки.', 'Muzeon, Gorky Park and Neskuchny Garden along the Moscow River.'],
+    advice: ['Если хочется больше времени на воздухе, выберите парки вдоль реки. Маршрут можно закончить в Парке Горького или продлить до Нескучного сада.', 'Choose the riverside parks for time outdoors. Finish at Gorky Park or continue to Neskuchny Garden.'],
     text: ['Начните в «Музеоне», пройдите вдоль реки до Парка Горького. Если хочется продолжить прогулку, идите дальше в Нескучный сад.',
       'Start at Muzeon, follow the river to Gorky Park, and continue to Neskuchny Garden for a longer walk.'],
     placeIds: ['muzeon', 'gorky', 'neskuchny'], url: 'https://www.park-gorkogo.com/',
@@ -46,6 +48,7 @@ const guides = [
     id: 'art', topic: 'museum', region: 'moscow', match: /третьяков|картинн\p{L}* галер|художественн\p{L}* музе|музе\p{L}* (?:в москв|москв)|tretyakov|art museums/iu,
     name: ['Третьяковская галерея', 'Tretyakov Gallery'],
     summary: ['Русское искусство в историческом корпусе в Лаврушинском переулке.', 'Russian art in the historic Lavrushinsky Lane building.'],
+    advice: ['Если интересует русская живопись, начните с исторического корпуса Третьяковской галереи.', 'Choose the historic Tretyakov Gallery building if you are interested in Russian painting.'],
     text: ['Для знакомства с русским искусством начните с Третьяковской галереи. Исторический корпус находится в Лаврушинском переулке. У галереи несколько площадок, поэтому адрес конкретной выставки уточняйте в её карточке.',
       'Start with the Tretyakov Gallery for Russian art. Its historic building is on Lavrushinsky Lane. The gallery has several venues, so check the location for your exhibition.'],
     url: 'https://www.tretyakovgallery.ru/',
@@ -54,6 +57,7 @@ const guides = [
     id: 'family', topic: 'family', region: 'moscow', match: /(?:с детьм|с ребенк|для дете|семейн\p{L}* прогул)|(?:with kids|with children|family outing)/iu,
     name: ['ВДНХ с детьми', 'VDNKh with children'],
     summary: ['Игровые площадки и центр «Космонавтика и авиация».', 'Playgrounds and the Cosmonautics and Aviation Centre.'],
+    advice: ['Если едете с детьми, выберите ВДНХ. Там можно совместить прогулку, игровые площадки и выставку о космосе.', 'Choose VDNKh with children for outdoor play and an exhibition about space.'],
     text: ['На ВДНХ можно совместить прогулку с игровыми площадками и центром «Космонавтика и авиация». Перед визитом проверьте программу и условия посещения на сайте ВДНХ.',
       'At VDNKh, combine an outdoor walk and playgrounds with the Cosmonautics and Aviation Centre. Check the programme and visiting details before you go.'],
     placeIds: ['gate', 'vdnh'], url: 'https://vdnh.ru/visitors/services/',
@@ -69,6 +73,7 @@ const guides = [
     id: 'kolomna', topic: 'family', region: 'mo', match: /коломн\p{L}*|коломенск\p{L}* (?:кремл|пастил)|kolomna/iu,
     name: ['Коломна', 'Kolomna'],
     summary: ['Кремль, Старый город и музеи пастилы.', 'The Kremlin, the old town and pastila museums.'],
+    advice: ['Коломна подойдёт, если хочется совместить прогулку по Старому городу с музеем пастилы.', 'Choose Kolomna for an old-town walk and a visit to a pastila museum.'],
     text: ['В Коломне начните с кремля и Старой Коломны. Затем загляните в музей «Коломенская пастила» или на Музейную фабрику пастилы. Программу экскурсии и наличие мест проверьте заранее.',
       'Start at the Kolomna Kremlin and Old Kolomna. Then visit the Kolomna Pastila Museum or the Pastila Factory Museum. Check tour availability ahead of time.'],
     placeIds: ['regional-stop-47914625602'],
@@ -78,6 +83,7 @@ const guides = [
     id: 'sergiev', topic: 'history', region: 'mo', match: /серги\p{L}* посад|троице[- ]серги\p{L}* лавр|sergiev posad/iu,
     name: ['Сергиев Посад', 'Sergiev Posad'],
     summary: ['Троице-Сергиева лавра и Гефсиманский Черниговский скит.', 'The Trinity Lavra and the Gethsemane Chernigov Skete.'],
+    advice: ['Выберите Сергиев Посад, если вас больше интересуют старинные монастыри и храмовая архитектура.', 'Choose Sergiev Posad if historic monasteries and religious architecture are your priority.'],
     text: ['В Сергиевом Посаде начните с Троице-Сергиевой лавры. Если есть время, съездите к Гефсиманскому Черниговскому скиту на окраине города.',
       'Start at the Trinity Lavra of St Sergius. If you have time, visit the Gethsemane Chernigov Skete on the edge of town.'],
     url: 'https://welcome.mosreg.ru/directions/sergiev-posad',
@@ -86,6 +92,7 @@ const guides = [
     id: 'zvenigorod', topic: 'nature', region: 'mo', match: /звенигород|саввино[- ]сторожевск|zvenigorod/iu,
     name: ['Звенигород', 'Zvenigorod'],
     summary: ['Исторический центр и Саввино-Сторожевский монастырь.', 'The historic centre and Savvino-Storozhevsky Monastery.'],
+    advice: ['Выберите Звенигород, если хочется неспешной прогулки с остановкой у монастыря.', 'Choose Zvenigorod for a relaxed walk with a monastery visit.'],
     text: ['В Звенигороде попробуйте прогулку по историческому центру, а затем съездите к Саввино-Сторожевскому монастырю. На территории монастыря работает музей.',
       'Walk through historic Zvenigorod, then head to the Savvino-Storozhevsky Monastery. There is a museum on the monastery grounds.'],
     url: 'https://welcome.mosreg.ru/stories/zvenigorod-putevoditel-po-malen-komu-uezdnomu-gorodu',
@@ -94,6 +101,7 @@ const guides = [
     id: 'abramtsevo', topic: 'museum', region: 'mo', match: /абрамцев|abramtsevo/iu,
     name: ['Абрамцево', 'Abramtsevo'],
     summary: ['Музей-усадьба и искусство Абрамцевского кружка.', 'A museum estate and art from the Abramtsevo Circle.'],
+    advice: ['Абрамцево подойдёт, если хотите совместить прогулку по усадьбе и знакомство с работами художников.', 'Choose Abramtsevo for an estate walk and works by the artists of the Abramtsevo Circle.'],
     text: ['Абрамцево — музей-заповедник в усадьбе, связанной с Сергеем Аксаковым и Саввой Мамонтовым. Здесь можно погулять по усадьбе и посмотреть произведения художников Абрамцевского кружка.',
       'Abramtsevo is a museum estate associated with Sergei Aksakov and Savva Mamontov. Walk through the estate and see work by artists of the Abramtsevo Circle.'],
     url: 'https://welcome.mosreg.ru/stories/usad-ba-abramcevo-mesto-pritazenia-izvestnyh-hudoznikov-skul-ptorov-i-pisatelej',
@@ -101,6 +109,10 @@ const guides = [
 ];
 
 const localized = (values, input) => values[input.language === 'ru' ? 0 : 1];
+const guideOptions = (items, input) => items.map(item => ({
+  id: item.id, name: localized(item.name, input), fact: localized(item.summary, input),
+  advice: localized(item.advice, input),
+}));
 const link = (url, label) => ({ url, label });
 const result = (answer, fields = {}) => ({
   answer, pageIds: [], eventIds: [], placeIds: [], itinerary: false, source: 'guide', ...fields,
@@ -221,12 +233,12 @@ export function createConciergeKnowledge(embassies, diplomacy, places) {
     if (destinations.length > 1 && /сравн| или |compare| or /iu.test(question)) {
       const bestMatch = requestedTopic && destinations.find(item => item.topic === requestedTopic);
       const comparison = destinations.map(item => `• ${localized(item.name, input)}. ${localized(item.summary, input)}`).join('\n');
-      const recommendation = bestMatch && localized([`Начните с направления «${bestMatch.name[0]}». ${bestMatch.summary[0]}`,
-        `Start with ${bestMatch.name[1]}. ${bestMatch.summary[1]}`], input);
+      const recommendation = bestMatch && localized(bestMatch.advice, input);
       return result([recommendation, comparison].filter(Boolean).join('\n\n'), {
         context: { kind: 'region', id: 'mo' },
         links: destinations.map(item => link(item.url, localized(item.name, input))),
         canExplain: !bestMatch,
+        ...(bestMatch ? {} : { guideOptions: guideOptions(destinations, input) }),
       });
     }
     const matched = destinations[0] ??
@@ -254,6 +266,7 @@ export function createConciergeKnowledge(embassies, diplomacy, places) {
           placeIds: picks.flatMap(item => item.placeIds ?? []).slice(0, 3),
           links: [link(region === 'mo' ? regionGuide : moscowGuide, localized(['Путеводитель', 'Travel guide'], input))],
           canExplain: true,
+          guideOptions: guideOptions(picks, input),
         });
       }
     }
