@@ -1,3 +1,5 @@
+import { createTravelAdvisor } from './concierge-travel.mjs';
+
 const ecuadorSource = 'https://www.cancilleria.gob.ec/map_maps/rusia/';
 const row = (label, value, url) => ({ label, value, links: url ? [{ url, text: value }] : [] });
 
@@ -141,7 +143,8 @@ const topicRequests = [
   ['walk', /прогулк|пешком|walk/iu],
 ];
 
-export function createConciergeKnowledge(embassies, diplomacy, places) {
+export function createConciergeKnowledge(embassies, diplomacy, places, cities = []) {
+  const answerTravel = createTravelAdvisor(cities, places);
   const contacts = new Map(embassies.map(item => [item.code, item]));
   const displayNames = new Map(['ru','en','zh','ar','hi','fr','tr'].map(language => [language,
     new Intl.DisplayNames([language], { type: 'region' }),
@@ -222,9 +225,11 @@ export function createConciergeKnowledge(embassies, diplomacy, places) {
         { attachment: 'metro', links: [link(mcd, localized(['О МЦД на портале «Московский транспорт»', 'About the Central Diameters'], input))] });
     }
     if (/выставк|афиш|мероприят|концерт|фестивал|exhibit|events|concert|festival|теплоход|boat|cruise/iu.test(question)) return null;
+    const context = lastContext(input);
+    const travel = answerTravel(input, question, context);
+    if (travel) return travel;
     if (/билет|стоим|цена|расписан|когда открыт|часы работы|ticket|price|schedule|opening hours/iu.test(question)) return null;
 
-    const context = lastContext(input);
     const previous = context.kind === 'guide' && guides.find(item => item.id === context.id);
     const regionMention = /подмосков|московск\p{L}* област|за город|не в москв|moscow region|outside moscow|day trip from moscow/iu.test(question);
     const travelRequest = /куда|что (?:посмотреть|делать|увидеть)|куда-нибудь|порекомендуй|посоветуй|погуля|поехать|съездить|провести.{0,12}(?:день|выходн)|маршрут|what to see|where to go|things to do|recommend|day trip/iu.test(question);
@@ -293,3 +298,4 @@ export function createConciergeKnowledge(embassies, diplomacy, places) {
     return null;
   };
 }
+

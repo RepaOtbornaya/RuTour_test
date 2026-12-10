@@ -86,22 +86,57 @@ function matchingConciergePlace(text) {
  return [...places,...stops].filter(p=>Array.isArray(p.name)&&p.name.some(n=>typeof n==='string'&&n.length>3&&(q.includes(norm(n))||norm(n).includes(q)&&q.length>=4))).sort((a,b)=>shortPlaceName(a).length-shortPlaceName(b).length)[0];
 }
 let conciergeRequest = null;
+let conciergeSupplement = null;
+
+function stopConciergeSupplement() {
+ if(!conciergeSupplement)return;
+ conciergeSupplement.message.aiPending=false;
+ conciergeSupplement.controller.abort();
+ conciergeSupplement=null;
+}
+
+async function addConciergeSupplement(message, options) {
+ const job={controller:new AbortController(), message};
+ conciergeSupplement=job;
+ const timer=setTimeout(()=>job.controller.abort(),27000);
+ try {
+  const reply=await fetch('/api/concierge/explain',{...options,signal:job.controller.signal});
+  if(reply.ok){
+   const extra=await reply.json();
+   if(conciergeSupplement===job&&typeof extra.answer==='string'&&extra.answer.trim()!==message.text.trim()){
+    message.aiText=extra.answer;
+   }
+  }
+ } catch {
+  // The main answer is already visible.
+ } finally {
+  clearTimeout(timer);
+  if(conciergeSupplement===job){
+   conciergeSupplement=null;
+   message.aiPending=false;
+   refreshConcierge();
+  }
+ }
+}
 
 async function answerConcierge(question) {
  question=String(question||'').trim().slice(0,600);
  if(!question || conciergeRequest)return;
  if(!['http:', 'https:'].includes(location.protocol))return answerFromCatalogue(question,{fallback:true});
+ stopConciergeSupplement();
  const controller=new AbortController();
  conciergeRequest=controller;
  const history=conciergeMessages.slice(-6).filter(message=>message.text).map(message=>({
-  role:message.role,text:(message.aiText||message.text).slice(0,800),eventIds:message.eventIds,context:message.context,
+  role:message.role,text:(message.aiText||message.text).slice(0,800),
+  eventIds:message.eventIds,placeIds:message.placeIds,context:message.context,
  }));
  conciergeMessages.push({role:'user',text:question},{role:'assistant',kind:'pending'});
  refreshConcierge();
  const timer=setTimeout(()=>controller.abort(),60000);
  const options={
   method:'POST',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({question,language:lang,history,routeIds:conciergeRoute,interests:conciergePreferredTopics()}),signal:controller.signal,
+  body:JSON.stringify({question,language:lang,history,routeIds:conciergeRoute,interests:conciergePreferredTopics(),
+   region:{mode:regionMode,city:regionCity}}),signal:controller.signal,
  };
  try {
    const result=await fetch('/api/concierge',options);
@@ -132,20 +167,7 @@ async function answerConcierge(question) {
    conciergeMessages=conciergeMessages.slice(-20);
    if(data.mayExplain)message.aiPending=true;
    refreshConcierge();
-   if(data.mayExplain){
-    try {
-     const reply=await fetch('/api/concierge/explain',options);
-     if(reply.ok){
-      const extra=await reply.json();
-      if(typeof extra.answer==='string'&&extra.answer.trim()!==message.text.trim())message.aiText=extra.answer;
-     }
-    } catch {
-     // Keep the catalogue reply if server generation fails.
-    } finally {
-     message.aiPending=false;
-     if(conciergeRequest===controller)refreshConcierge();
-    }
-   }
+   if(data.mayExplain)void addConciergeSupplement(message,options);
  } catch {
    if(conciergeRequest!==controller)return;
    conciergeMessages.splice(-2);
@@ -412,6 +434,9 @@ function bindConcierge() {
   refreshConcierge();
  };
  $('#assistantForm').onsubmit=e=>{e.preventDefault();if(conciergeRequest)return;const q=$('#assistantQuestion').value;$('#assistantQuestion').value='';answerConcierge(q);};
- $('#resetConcierge').onclick=()=>{conciergeRequest?.abort();conciergeRequest=null;conciergeMessages=[];conciergeRoute=[];refreshConcierge();};
+ $('#resetConcierge').onclick=()=>{
+  conciergeRequest?.abort();conciergeRequest=null;stopConciergeSupplement();
+  conciergeMessages=[];conciergeRoute=[];refreshConcierge();
+ };
  bindConciergeActions();
 }

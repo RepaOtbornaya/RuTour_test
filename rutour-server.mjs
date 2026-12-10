@@ -19,7 +19,7 @@ const metroStationsJson = JSON.stringify(metroStationChoices);
 const allPlaces = [...new Map([...readCatalogue('stops'), ...readCatalogue('places')]
   .map(place => [place.id, place])).values()];
 const catalogue = allPlaces.filter(place => place.region === 'moscow');
-const answerKnowledge = createConciergeKnowledge(embassies, diplomacy, allPlaces);
+const answerKnowledge = createConciergeKnowledge(embassies, diplomacy, allPlaces, readCatalogue('REGION_CITIES'));
 const events = readCatalogue('NEWS').filter(event => event.verified && event.eventStart && event.eventEnd);
 const catalogueEventIds = new Set(events.map(event => event.id));
 const catalogueById = new Map(catalogue.map(place => [place.id, place]));
@@ -166,7 +166,7 @@ function catalogueAnswer(input, question, fallback = false) {
     ['events'], hits.map(item => item.id));
   }
   const previous = Array.isArray(input.history) ? input.history.slice(-6) : [];
-  const previousCards = previous.findLast(turn => turn?.role === 'assistant' && Array.isArray(turn.eventIds) && turn.eventIds.length);
+  const previousCards = previous.findLast(turn => turn?.role === 'assistant');
   const previousEvents = selectIds(previousCards?.eventIds, catalogueEventIds, 5);
   const previousQuestion = previous.findLast(turn => turn?.role === 'user' && typeof turn.text === 'string')?.text ?? '';
   if (/^(?:привет|здравствуйте|добрый день|hello|hi|hey)[!. ]*$/iu.test(question)) {
@@ -213,6 +213,23 @@ function catalogueAnswer(input, question, fallback = false) {
   }
   const mentionsPreference = /бесплат|платн|реб[её]н|дет[ье]|рядом|метро|стоим|билет|популяр|лучше|вечер|утром|free|child|near|price|ticket|best|evening/iu.test(question);
   const dateBrowsing = dateQuery && /куда сходить|что (?:есть|ид[её]т|проходит|будет)|things to do|where to go|what(?:'s| is) on/iu.test(question);
+  const wantsFree = /бесплат|\bfree\b/iu.test(question);
+  const wantsFamily = /для дете|с детьм|для реб[её]н|с реб[её]н|семейн|for children|with kids|family-friendly/iu.test(question);
+  if ((namesEventType || dateBrowsing || refersToEvents && previousEvents.length) && (wantsFree || wantsFamily)) {
+    const candidates = namesEventType || !previousEvents.length ? events : events.filter(event => previousEvents.includes(event.id));
+    const hits = matchingEvents(question, dates, candidates);
+    const confirmed = hits.filter(event => event.summary.some(summary =>
+      (!wantsFree || /вход свободный|бесплатный вход|free admission|free entry/iu.test(summary)) &&
+      (!wantsFamily || /для детей|семейная программа|for children|family-friendly/iu.test(summary))));
+    const preference = wantsFree && wantsFamily ? ['бесплатный вход и программа для детей','free admission and a children’s programme'] :
+      wantsFree ? ['бесплатный вход','free admission'] : ['программа для детей','a children’s programme'];
+    const answer = confirmed.length
+      ? (isRussian ? 'Вот подходящие события из афиши RuTour.' : 'Here are the matching RuTour listings.')
+      : (isRussian
+        ? `В афише нет подходящих событий с подтверждённым условием «${preference[0]}».${hits.length ? ' Ниже похожие варианты. Условия можно уточнить у организаторов.' : ''}`
+        : `RuTour has no matching event with confirmed ${preference[1]}.${hits.length ? ' These related listings link to the organisers.' : ''}`);
+    return { ...result(answer, ['events'], (confirmed.length ? confirmed : hits).slice(0, 5).map(event => event.id)), canExplain: false };
+  }
   if ((namesEventType || dateBrowsing) && (fallback || ((asksForList || (namesEventType && dateQuery && question.split(/\s+/).length <= 4)) && !mentionsPreference))) {
     const hits = matchingEvents(question, dates).slice(0, 5);
     const answer = hits.length
@@ -232,7 +249,7 @@ function catalogueAnswer(input, question, fallback = false) {
     : 'Ask about an event, date, or section of RuTour. For example: “What exhibitions are on tomorrow?”', ['events', 'routes']);
 }
 
-async function explainCatalogue(input, question, answer, config) {
+async function explainCatalogue(input, question, answer, config, signal) {
   const index = languages.indexOf(input.language);
   const facts = answer?.eventIds.slice(0, 2).flatMap(id => {
     const event = events.find(item => item.id === id);
@@ -263,7 +280,13 @@ async function explainCatalogue(input, question, answer, config) {
     ...(isGuide ? [questionLine, referenceLine, input.language === 'ru' ? 'Совет туристу:' : 'Travel advice:'] : [referenceLine, questionLine])]
     .filter(Boolean).join('\n\n');
   const options = config.bundled && answer?.guideOptions;
-  const completion = options ? {
+  const draftPlace = answer?.draftPlace;
+  const completion = draftPlace ? {
+    max_tokens: 64,
+    messages: [{ role: 'user', content: input.language === 'ru'
+      ? `Напиши только короткое сообщение другу с приглашением на прогулку. Место — «${draftPlace}». Не указывай дату, время и другие места. Пример стиля: «Привет! Хочешь вместе прогуляться? Когда тебе удобно?»`
+      : `Write only a short friendly invitation for a walk at ${draftPlace}. Give no date, time or other place.` }],
+  } : options ? {
     max_tokens: 26,
     response_format: {
       type: 'json_object',
@@ -285,7 +308,7 @@ async function explainCatalogue(input, question, answer, config) {
     method: 'POST',
     headers: { ...(config.key ? { Authorization: `Bearer ${config.key}` } : {}), 'Content-Type': 'application/json' },
     redirect: 'error',
-    signal: AbortSignal.timeout(config.bundled ? 26_000 : 14_000),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(config.bundled ? 26_000 : 14_000)]),
     body: JSON.stringify({ model: config.model, temperature: 0.1, stream: false, ...completion }),
   });
   if (!result.ok) throw new Error(`Model request returned HTTP ${result.status}`);
@@ -293,6 +316,14 @@ async function explainCatalogue(input, question, answer, config) {
   if (options) {
     const choice = JSON.parse(content);
     return options.find(option => option.id === choice?.id)?.advice ?? '';
+  }
+  if (draftPlace) {
+    const draft = typeof content === 'string' ? content.trim().replace(/^[«"“]|[»"”]$/gu, '').trim() : '';
+    const placeTerms = words(draftPlace).filter(term => term.length >= 4).map(term=>term.slice(0,4));
+    const reflectsPlace = !placeTerms.length || words(draft).some(term=>placeTerms.includes(term.slice(0,4)));
+    if (draft.length < 24 || draft.length > 230 || !/[?!。.!]$/u.test(draft) || !reflectsPlace ||
+        /https?:|[<>\[\]#*]|\d|\n/u.test(draft) || !/привет|прогуля|погуля|сходим|walk|join/iu.test(draft)) return '';
+    return draft;
   }
   const text = typeof content === 'string'
     ? content.trim().replace(/^(?:справка|ответ|совет(?: туристу)?|reference|answer|travel advice):\s*/iu, '')
@@ -481,12 +512,14 @@ export function createRUtourServer(config) {
       const base = catalogueAnswer(input, question);
       const knowledge = answerKnowledge(input, question);
       const keepsCatalogue = base?.itinerary || base?.links?.length || base?.pageIds.some(id => ['events', 'prepare'].includes(id));
-      const direct = keepsCatalogue && knowledge?.context?.kind !== 'embassy' ? base : knowledge ?? base;
-      const mayExplain = modelConfigured && !practicalQuestion.test(question) &&
+      const prefersKnowledge = knowledge?.context?.kind === 'embassy' ||
+        (base?.itinerary && knowledge?.context?.kind === 'trip');
+      const direct = keepsCatalogue && !prefersKnowledge ? base : knowledge ?? base;
+      const mayExplain = modelConfigured && direct?.canExplain !== false && !practicalQuestion.test(question) &&
         !direct?.pageIds.includes('prepare') && !direct?.attachment &&
         (direct?.source === 'guide' ? Boolean(direct.canExplain) : !direct?.links?.length);
       if (!explanation && direct) {
-        const { guideOptions, canExplain, ...reply } = direct;
+        const { guideOptions, canExplain, draftPlace, ...reply } = direct;
         return json(200, { ...reply, mayExplain });
       }
       const fallback = () => {
@@ -503,9 +536,13 @@ export function createRUtourServer(config) {
       if (!explanation && (!modelConfigured || config.bundled || atCapacity)) return fallback();
       active++;
       requests++;
+      const controller = new AbortController();
+      const cancelExplanation = () => controller.abort();
+      if (explanation) res.once('close', cancelExplanation);
       try {
         if (explanation) {
-          const text = await explainCatalogue(input, question, source, config);
+          const text = await explainCatalogue(input, question, source, config, controller.signal);
+          if (controller.signal.aborted) return;
           if (cacheKey) {
             cachedReplies.delete(cacheKey);
             if (cachedReplies.size >= 100) cachedReplies.delete(cachedReplies.keys().next().value);
@@ -515,8 +552,10 @@ export function createRUtourServer(config) {
         }
         return json(200, await generateAnswer(input, config));
       } catch {
+        if (controller.signal.aborted) return;
         return explanation ? json(200, { answer: '' }) : fallback();
       } finally {
+        if (explanation) res.off('close', cancelExplanation);
         active--;
       }
     } catch (error) {
