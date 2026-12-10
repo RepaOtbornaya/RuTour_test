@@ -1,4 +1,6 @@
 import { createTravelAdvisor } from './concierge-travel.mjs';
+import { conciergeText, languages, localize } from './concierge-i18n.mjs';
+import { guideCopy } from './concierge-guide-copy.mjs';
 
 const ecuadorSource = 'https://www.cancilleria.gob.ec/map_maps/rusia/';
 const row = (label, value, url) => ({ label, value, links: url ? [{ url, text: value }] : [] });
@@ -110,10 +112,9 @@ const guides = [
   },
 ];
 
-const localized = (values, input) => values[input.language === 'ru' ? 0 : 1];
 const guideOptions = (items, input) => items.map(item => ({
-  id: item.id, name: localized(item.name, input), fact: localized(item.summary, input),
-  advice: localized(item.advice, input),
+  id: item.id, name: guideCopy(input.language, item, 'name'), fact: guideCopy(input.language, item, 'summary'),
+  advice: guideCopy(input.language, item, 'advice'),
 }));
 const link = (url, label) => ({ url, label });
 const result = (answer, fields = {}) => ({
@@ -121,13 +122,13 @@ const result = (answer, fields = {}) => ({
 });
 const normalize = text => String(text).normalize('NFC').toLowerCase().replace(/ё/g, 'е')
   .match(/[\p{L}\p{N}]+/gu) ?? [];
-const russianStem = (word, lang) => lang === 'ru' && /[а-я]{4}/u.test(word)
+const russianStem = word => /^[а-я]{4,}$/u.test(word)
   ? word.replace(/(?:иями|ами|ями|ии|ия|ию|ие|ого|ой|ая|ою|а|у|е|ы|и|ю|я|ом|ям|ь)$/u, '')
   : word;
-const exactOrStem = (parts, names, lang) => names.some(name =>
+const exactOrStem = (parts, names) => names.some(name =>
   parts.some((_, i) => name.every((word, j) => {
     const actual = parts[i + j];
-    return actual && (word === actual || russianStem(word, lang) === russianStem(actual, lang));
+    return actual && (word === actual || russianStem(word) === russianStem(actual));
   })));
 const lastContext = input => {
   const turn = Array.isArray(input.history) ? input.history.slice(-6).findLast(item => item?.role === 'assistant') : null;
@@ -136,17 +137,32 @@ const lastContext = input => {
 
 export const cityTopics = new Set(guides.map(item => item.topic));
 const topicRequests = [
-  ['family', /с детьм|с ребенк|для дете|семейн|with kids|with children/iu],
-  ['nature', /природ|парк|лес|набереж|nature|outdoor|park/iu],
-  ['museum', /музе|искусств|галер|museum|art/iu],
-  ['history', /истори|архитектур|кремл|монастыр|history|heritage/iu],
-  ['walk', /прогулк|пешком|walk/iu],
+  ['family', /с детьм|с ребенк|для дете|семейн|with kids|with children|儿童|الأطفال|बच्च|enfant|famille|çocuk/iu],
+  ['nature', /природ|парк|лес|набереж|nature|outdoor|\bpark|公园|حديقة|पार्क|parc|parklar/iu],
+  ['museum', /музе|искусств|галер|museum|\bart\b|博物馆|متحف|संग्रहालय|musée|müze/iu],
+  ['history', /истори|архитектур|кремл|монастыр|history|heritage|历史|تاريخ|इतिहास|histoire|tarih/iu],
+  ['walk', /прогулк|пешком|walk|散步|التنزه|टहल|promenade|yürüyüş/iu],
+];
+
+const embassyTerms = /посольств|embass|ambassade|大使馆|سفارة|दूतावास|büyükelçili/iu;
+const consularTerms = /консульств|консульск|consulat|consular|领事|قنصلي|कांसुलर|वाणिज्य दूतावास|konsoloslu/iu;
+const phoneTerms = /телефон|позвон|номер|phone|téléphone|电话|هاتف|फ़ोन|telefon/iu;
+const mailTerms = /почт|e-?mail|courriel|电子邮件|البريد الإلكتروني|ईमेल|e-posta/iu;
+const addressTerms = /адрес|address|adresse|где наход|地址|عنوان|पता|adres/iu;
+const officeHoursTerms = /час[ыа].{0,6}работ|opening hours|horaires|办公时间|ساعات العمل|कार्यालय का समय|çalışma saat/iu;
+const embassyFields = [
+  ['phoneFax', /^тел.{0,6}факс|phone.{0,6}fax/iu],
+  ['address', /адрес|address/iu],
+  ['phone', /^тел|phone|коммутатор/iu],
+  ['email', /почт|mail/iu],
+  ['receptionHours', /при[её]м|reception/iu],
+  ['officeHours', /час|время работы|hours/iu],
 ];
 
 export function createConciergeKnowledge(embassies, diplomacy, places, cities = []) {
   const answerTravel = createTravelAdvisor(cities, places);
   const contacts = new Map(embassies.map(item => [item.code, item]));
-  const displayNames = new Map(['ru','en','zh','ar','hi','fr','tr'].map(language => [language,
+  const displayNames = new Map(languages.map(language => [language,
     new Intl.DisplayNames([language], { type: 'region' }),
   ]));
   const namesByLanguage = new Map([...displayNames].map(([language, names]) => [
@@ -156,33 +172,40 @@ export function createConciergeKnowledge(embassies, diplomacy, places, cities = 
       .flatMap(item => [names.of(item.code), item.name, ...(item.aliases ?? [])].filter(Boolean).map(name => ({
         code: item.code, tokens: normalize(name),
       })))
-      .filter(item => item.tokens.join('').length > 2)
+      .filter(item => item.tokens.join('').length > 2 || /^\p{Script=Han}{2}$/u.test(item.tokens.join('')))
       .sort((a, b) => b.tokens.join(' ').length - a.tokens.join(' ').length),
   ]));
   const placeById = new Map(places.map(item => [item.id, item]));
   const namedPlaces = places.filter(place => place.desc?.[0] || place.address).flatMap(place =>
-    place.name.slice(0, 5).filter(Boolean).map(name => ({ place, tokens: normalize(name) })))
+    (Array.isArray(place.name) ? place.name : [place.name]).slice(0, 7).filter(Boolean)
+      .map(name => ({ place, tokens: normalize(name) })))
     .filter(item => item.tokens.join('').length >= 5)
     .sort((a,b) => b.tokens.join(' ').length - a.tokens.join(' ').length);
 
   function embassyAnswer(input, question) {
+    const say = (key, values) => conciergeText(input.language, key, values);
     const last = lastContext(input);
     const previous = last.kind === 'embassy' ? last.id : '';
     const words = normalize(question);
-    const explicit = /посольств|консульств|консульск|embass|consulat|大使馆|领事馆|سفارة|दूतावास/iu.test(question);
-    const contactQuery = /контакт|адрес|телефон|позвон|почт|email|e-mail|phone|address|contacts|где наход|тел\.?\s|номер/iu.test(question);
-    const followup = previous && /^(?:а\s+|и\s+|а что насчет\s+|and\s+|what about\s+)?(?:телефон|номер|адрес|почта|e-?mail|phone|address|где это)[?!.\s]*$/iu.test(question);
-    const country = namesByLanguage.get(input.language)?.find(item => exactOrStem(words, [item.tokens], input.language));
+    const explicit = embassyTerms.test(question) || consularTerms.test(question);
+    const field = phoneTerms.test(question) ? 'phone' : mailTerms.test(question) ? 'email' :
+      addressTerms.test(question) ? 'address' : officeHoursTerms.test(question) ? 'officeHours' : '';
+    const contactQuery = field || /контакт|contacts|联系方式|بيانات الاتصال|संपर्क|coordonnées|iletişim/iu.test(question);
+    const followup = previous && /^(?:(?:а|и|and|et|peki)\s+)?(?:(?:какой|какая|какие|what is|quel est|ما هو)\s+)?(?:телефон|номер|адрес|почта|часы работы|phone|address|e-?mail|courriel|téléphone|adresse|电话|地址|电子邮件|الهاتف|العنوان|البريد|फ़ोन|पता|ईमेल|telefon|adres|e-posta|где это)[?!.。？！؟\s]*$/iu.test(question);
+    const matchesCountry = item => exactOrStem(words, [item.tokens]) ||
+      item.tokens.length === 1 && /^\p{Script=Han}{2,}$/u.test(item.tokens[0]) && question.includes(item.tokens[0]);
+    const country = (namesByLanguage.get(input.language) ?? []).find(matchesCountry) ??
+      namesByLanguage.get('ru').find(matchesCountry) ?? namesByLanguage.get('en').find(matchesCountry);
     const shortCountryFollowup = previous && country && words.length <= country.tokens.length + 2 && /^(?:а\s+|and\s+|what about\s+)/iu.test(question);
     if (!explicit && !followup && !(shortCountryFollowup && country) && !(contactQuery && country)) return null;
     if (/виз|visa|въезд|entry requirements/iu.test(question) && !contactQuery &&
         !/консульский отдел|consular section/iu.test(question)) return null;
     const code = country?.code || ((followup || explicit && words.length <= 5) ? previous : '');
     if (!code) {
-      return result(localized(['Посольство какой страны вам нужно? Напишите название страны.', 'Which country’s embassy do you need?'], input), { pageIds: ['contacts'] });
+      return result(say('embassyWhich'), { pageIds: ['contacts'] });
     }
     const name = displayNames.get(input.language)?.of(code) ?? code;
-    const consulate = /консульств|консульск|consulat|consular/iu.test(question) ||
+    const consulate = consularTerms.test(question) ||
       (followup && last.section === 'consular');
     const context = { kind: 'embassy', id: code, ...(consulate ? { section: 'consular' } : {}) };
     const relation = diplomacy.exceptions.find(item => item.code === code);
@@ -190,65 +213,69 @@ export function createConciergeKnowledge(embassies, diplomacy, places, cities = 
     if (!embassy?.verified || relation) {
       const url = relation?.helpUrl || relation?.sources?.[0] ||
         'https://www.kdmid.ru/info-for-traveling-abroad/reference-information-for-traveling-abroad/foreign-consular-offices-in-russia/moscow/';
-      return result(localized([`У RuTour нет подтверждённых контактов посольства этой страны в Москве (${name}). Сверьте сведения с официальным источником.`,
-        `RuTour has no verified embassy contact details for ${name} in Moscow. Check the official source.`], input),
-      { context, links: [link(url, localized(['Официальный источник', 'Official source'], input))], pageIds: ['contacts'] });
+      return result(say('embassyUnverified', { country: name }),
+        { context, links: [link(url, say('officialSource'))], pageIds: ['contacts'] });
     }
-    const field = /телефон|позвон|номер|phone/iu.test(question) ? /тел|phone/i :
-      /почт|e-?mail/iu.test(question) ? /почт|mail/i :
-      /адрес|address|где наход/iu.test(question) ? /адрес|address/i : null;
     const main = embassy.sections.filter(section => !/почет|почёт|торгов|воен|культур|honorary|commercial/iu.test(section.title));
     const selected = consulate ? main.filter(section => /консул|consular/iu.test(section.title)) : main.slice(0, 2);
     const groups = selected.map(section => ({
-      title: section.title, rows: section.rows.filter(item => item.value &&
-        (field ? field.test(item.label) : /адрес|тел|почт|mail|при[её]м|час|address|phone|hours/i.test(item.label))),
+      title: say(/консул|consul/iu.test(section.title) ?
+        (/отдел|section/iu.test(section.title) ? 'consular' : 'consulate') : 'embassy'),
+      rows: section.rows.flatMap(item => {
+        const key = embassyFields.find(([, pattern]) => pattern.test(item.label))?.[0];
+        const matches = !field || key === field || field === 'phone' && key === 'phoneFax' ||
+          field === 'officeHours' && key === 'receptionHours';
+        return item.value && key && matches ? [{ ...item, label: say(key) }] : [];
+      }),
     })).filter(group => group.rows.length);
-    return result(groups.length
-      ? localized([`${name}. Контакты в Москве`, `${name} · Contact details in Moscow`], input)
-      : localized(['Отдельных подтверждённых данных по этому запросу в справочнике нет. Проверьте сайт ведомства.',
-          'The directory has no verified details for this request. Check the official website.'], input),
-      { context, groups, links: [link(embassy.source, localized(['Официальный источник', 'Official source'], input))] });
+    return result(say(groups.length ? 'embassyDetails' : 'embassyMissing', { country: name }),
+      { context, groups, links: [link(embassy.source, say('officialSource'))] });
   }
 
   return function answerKnowledge(input, question) {
+    const say = (key, values) => conciergeText(input.language, key, values);
+    const guide = (item, field) => guideCopy(input.language, item, field);
     const embassy = embassyAnswer(input, question);
     if (embassy) return embassy;
-    const transportTerms = /метро|мцк|мцд|metro|subway|mcc|mcd/iu;
-    if (transportTerms.test(question) && /схем|карт|покаж|план линий|map|diagram|show/iu.test(question)) {
-      return result(localized(['Схема метро Москвы, МЦК и МЦД. Нажмите на схему, чтобы открыть её крупнее.',
-        'Moscow Metro, Central Circle and Central Diameters map. Select the image to enlarge it.'], input),
-        { attachment: 'metro', links: [link(metroPage, localized(['Официальная схема и маршруты', 'Official map and routes'], input))] });
+    const transportTerms = /метро|мцк|мцд|m[ée]tro|subway|mcc|mcd|地铁|مترو|मेट्रो/iu;
+    if (transportTerms.test(question) && /схем|карт|покаж|план линий|map|diagram|show|线路图|地图|خريطة|नक्श|plan|carte|harita/iu.test(question)) {
+      return result(say('metroMap'), { attachment: 'metro', links: [link(metroPage, say('officialMetro'))] });
     }
     if (/мцк|мцд|moscow central (?:circle|diameters)/iu.test(question) && /что|разниц|отлич|поясн|what|difference/iu.test(question)) {
-      return result(localized(['МЦК — железнодорожное кольцо внутри Москвы. МЦД — маршруты пригородных поездов, которые проходят через город и связывают его с Подмосковьем. На обеих системах есть пересадки на метро.',
-        'The Moscow Central Circle is an urban railway loop. The Central Diameters are suburban rail routes that cross Moscow and connect it with the surrounding region. Both systems connect with the metro.'], input),
-        { attachment: 'metro', links: [link(mcd, localized(['О МЦД на портале «Московский транспорт»', 'About the Central Diameters'], input))] });
+      return result(say('mccAndMcd'), { attachment: 'metro', links: [link(mcd, say('mcdInfo'))] });
     }
-    if (/выставк|афиш|мероприят|концерт|фестивал|exhibit|events|concert|festival|теплоход|boat|cruise/iu.test(question)) return null;
+    if (/выставк|афиш|мероприят|концерт|фестивал|exhibit|events|concert|festival|теплоход|boat|cruise|活动|展览|فعاليات|معرض|कार्यक्रम|événement|exposition|etkinlik|sergi/iu.test(question)) return null;
     const context = lastContext(input);
     const travel = answerTravel(input, question, context);
     if (travel) return travel;
     if (/билет|стоим|цена|расписан|когда открыт|часы работы|ticket|price|schedule|opening hours/iu.test(question)) return null;
 
     const previous = context.kind === 'guide' && guides.find(item => item.id === context.id);
-    const regionMention = /подмосков|московск\p{L}* област|за город|не в москв|moscow region|outside moscow|day trip from moscow/iu.test(question);
-    const travelRequest = /куда (?:сход|идти|пойти|съезд|ехать|погуля)|что (?:посмотреть|делать|увидеть)(?:[?!.]*$|.{0,30}(?:москв|город|выходн|поездк))|погуля|поехать|съездить|провести.{0,12}(?:день|выходн)|пешеходн.{0,12}маршрут|what to see|where to go|things to do|day trip/iu.test(question);
+    const regionMention = /подмосков|московск\p{L}* област|за город|не в москв|moscow region|outside moscow|day trip from moscow|莫斯科州|مقاطعة موسكو|मॉस्को ओब्लास्ट|oblast de moscou|moskova oblast/iu.test(question);
+    const travelRequest = /куда (?:сход|идти|пойти|съезд|ехать|погуля)|что (?:посмотреть|делать|увидеть)(?:[?!.]*$|.{0,30}(?:москв|город|выходн|поездк))|погуля|поехать|съездить|провести.{0,12}(?:день|выходн)|пешеходн.{0,12}маршрут|what to see|where to go|things to do|day trip|有哪些.{0,12}(?:景点|地方)|أين أذهب|घूमने|où (?:aller|se promener)|que (?:visiter|voir)|nereleri gez|gezilecek yerler/iu.test(question);
     const requestedTopic = topicRequests.find(([, pattern]) => pattern.test(question))?.[0];
-    const destinations = guides.filter(item => item.region === 'mo' && item.match.test(question));
-    if (destinations.length > 1 && /сравн| или |compare| or /iu.test(question)) {
+    const queryWords = normalize(question);
+    const matchesGuide = item => {
+      if (item.match.test(question)) return true;
+      const name = guide(item, 'name');
+      return exactOrStem(queryWords, [normalize(name)]) ||
+        /^\p{Script=Han}{3,}$/u.test(name) && question.includes(name);
+    };
+    const destinations = guides.filter(item => item.region === 'mo' && matchesGuide(item));
+    if (destinations.length > 1 && /сравн| или |compare| or |比较|还是|قارن| أو |या|compar| ou |karşılaştır| veya /iu.test(question)) {
       const bestMatch = requestedTopic && destinations.find(item => item.topic === requestedTopic);
-      const comparison = destinations.map(item => `• ${localized(item.name, input)}. ${localized(item.summary, input)}`).join('\n');
-      const recommendation = bestMatch && localized(bestMatch.advice, input);
+      const comparison = destinations.map(item => `• ${guide(item, 'name')}. ${guide(item, 'summary')}`).join('\n');
+      const recommendation = bestMatch && guide(bestMatch, 'advice');
       return result([recommendation, comparison].filter(Boolean).join('\n\n'), {
         context: { kind: 'region', id: 'mo' },
-        links: destinations.map(item => link(item.url, localized(item.name, input))),
+        links: destinations.map(item => link(item.url, guide(item, 'name'))),
         canExplain: !bestMatch,
         ...(bestMatch ? {} : { guideOptions: guideOptions(destinations, input) }),
       });
     }
     const matched = destinations[0] ??
-      guides.find(item => item.id === 'history' && item.match.test(question)) ??
-      guides.find(item => item.region === 'moscow' && !regionMention && item.id !== 'family' && item.match.test(question));
+      guides.find(item => item.id === 'history' && matchesGuide(item)) ??
+      guides.find(item => item.region === 'moscow' && !regionMention && item.id !== 'family' && matchesGuide(item));
     const contextual = (previous || context.kind === 'region') && /^(?:а |and |what about )/iu.test(question);
     const previousRegion = previous?.region || (context.kind === 'region' ? context.id : '');
     const region = regionMention || (!/в москве|in moscow/iu.test(question) && contextual && previousRegion === 'mo') ? 'mo' : 'moscow';
@@ -265,11 +292,11 @@ export function createConciergeKnowledge(embassies, diplomacy, places, cities = 
       });
       if (!selected) {
         const picks = ordered.slice(0, 3);
-        const summary = picks.map(item => `• ${localized(item.name, input)}. ${localized(item.summary ?? item.text, input)}`).join('\n');
+        const summary = picks.map(item => `• ${guide(item, 'name')}. ${guide(item, 'summary')}`).join('\n');
         return result(summary, {
           context: { kind: 'region', id: region },
           placeIds: picks.flatMap(item => item.placeIds ?? []).slice(0, 3),
-          links: [link(region === 'mo' ? regionGuide : moscowGuide, localized(['Путеводитель', 'Travel guide'], input))],
+          links: [link(region === 'mo' ? regionGuide : moscowGuide, say('travelGuide'))],
           canExplain: true,
           guideOptions: guideOptions(picks, input),
         });
@@ -277,21 +304,21 @@ export function createConciergeKnowledge(embassies, diplomacy, places, cities = 
     }
     if (!selected && contextual && /что там|а рядом|что е[щш][её]|еще раз|again|nearby|what else/iu.test(question)) selected = previous;
     if (selected) {
-      return result(localized(selected.text, input), {
+      return result(guide(selected, 'text'), {
         context: { kind: 'guide', id: selected.id },
         interest: selected.topic, placeIds: selected.placeIds ?? [],
-        links: [link(selected.url, localized(['Подробнее', 'Read more'], input))],
+        links: [link(selected.url, say('more'))],
         canExplain: /сравн|почему|объясни|составь|план|compare|why|plan|explain/iu.test(question),
       });
     }
     if (/где|что такое|расскажи|музей|where|what is|tell me|museum/iu.test(question)) {
       const words = normalize(question);
-      const entry = namedPlaces.find(item => exactOrStem(words, [item.tokens], input.language));
+      const entry = namedPlaces.find(item => exactOrStem(words, [item.tokens]));
       const place = entry && placeById.get(entry.place.id);
       if (place) {
-        const name = place.name[input.language === 'ru' ? 0 : 1] || place.name[0];
-        const description = place.desc?.[input.language === 'ru' ? 0 : 1];
-        const text = [name, description, place.address].filter(Boolean).join('\n');
+        const name = localize(input.language, place.name);
+        const description = place.desc?.[languages.indexOf(input.language)];
+        const text = [name, description, place.address && `${say('address')}: ${place.address}`].filter(Boolean).join('\n');
         return result(text, { placeIds: [place.id] });
       }
     }

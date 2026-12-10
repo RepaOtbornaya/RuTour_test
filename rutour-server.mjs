@@ -6,6 +6,7 @@ import { renderModel, startRenderModel, useRenderModel } from './render-model.mj
 import { createConciergeKnowledge, ecuador, metroAsset } from './concierge-knowledge.mjs';
 import { answerMetroRoute, metroStationChoices } from './metro-routing.mjs';
 import { answerGeneralQuestion, workersAIConfig, workersAIOptions } from './concierge-cloud.mjs';
+import { conciergeText, languages } from './concierge-i18n.mjs';
 
 const html = await readFile(new URL('./RUtour.html', import.meta.url), 'utf8');
 const conciergeSource = await readFile(new URL('./site-concierge.js', import.meta.url), 'utf8');
@@ -42,7 +43,7 @@ const sections = {
   alerts: 'Safety',
   contacts: 'Contacts and embassies',
 };
-const eventTerms = /афиш|мероприят|событ|выстав|концерт|фестивал|event|exhibit|concert|festival|活动|展览|فعاليات|कार्यक्रम|exposition|etkinlik/iu;
+const eventTerms = /афиш|мероприят|событ|выстав|концерт|фестивал|event|exhibit|concert|festival|活动|展览|音乐会|节庆|فعالي|معرض|حفلة|مهرجان|कार्यक्रम|प्रदर्श|संगीत|exposition|événement|agenda|etkinlik|sergi|konser/iu;
 const navigationTerms = /где на сайте|где найти.{0,30}раздел|какой раздел|документ|гражданств|виз[аыуе]|аэропорт|сим-карт|which section|where on (?:the|your) site|visa|citizenship|airport|签证|机场|تأشيرة|مطار|वीज़ा|aéroport|vize/iu;
 const entryTerms = /документ.{0,32}(?:поездк|въезд|росси)|подготов.{0,20}поездк|гражданств|виз[аыуе]|правила въезда|entry requirements|travel documents|\bvisa\b|citizenship|签证|入境|تأشيرة|دخول|वीज़ा|प्रवेश|vize|citoyenneté/iu;
 const eventKinds = [
@@ -61,9 +62,9 @@ const entryGuidance = [
 ];
 const defaults = new Set(['alex', 'red', 'zaryadye', 'gate', 'vdnh', 'cosmos', 'muzeon', 'gorky', 'neskuchny']);
 const words = text => text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [];
-const languages = ['ru', 'en', 'zh', 'ar', 'hi', 'fr', 'tr'];
 const languageNames = new Intl.DisplayNames(['en'], { type: 'language' });
 const moscowDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' });
+const todayOnly = /^(?:сегодня|today|今天|今日|اليوم|आज|aujourd[’']hui|bugün)[?! .¿¡。！？؟।]*$/iu;
 
 function isLocalModel(url) {
   const parsed = URL.parse(url ?? '');
@@ -92,8 +93,8 @@ function dateHints(today) {
 
 function findEventDays(question, dates) {
   const days = question.match(/\b20\d{2}-\d{2}-\d{2}\b/g) ?? [];
-  if (/сегодня|\btoday\b|今天|اليوم|आज|aujourd’hui|aujourd'hui|bugün/iu.test(question)) days.push(dates.today);
-  if (/завтра|\btomorrow\b|明天|غدًا|demain|yarın/iu.test(question)) days.push(dates.tomorrow);
+  if (/сегодня|\btoday\b|今天|今日|اليوم|आज|aujourd[’']hui|bugün/iu.test(question)) days.push(dates.today);
+  if (/завтра|\btomorrow\b|明天|غد[ًاا]|demain|yarın/iu.test(question)) days.push(dates.tomorrow);
   if (/на выходн|this weekend|本周末|ce week-end|bu hafta sonu/iu.test(question)) days.push(...dates.weekend);
   return days;
 }
@@ -111,92 +112,80 @@ function namedEvent(question, languageIndex) {
   const stem = word => word.replace(/[аеёиоуыэюяьй]+$/u, '');
   const query = new Set(words(question).map(stem));
   const matches = events.filter(event => {
-    const first = words(event.title[languageIndex] || event.title[1])[0];
-    return first?.length >= 5 && query.has(stem(first));
+    const terms = words(event.title[languageIndex] || event.title[1]);
+    const first = terms[0];
+    if (!first) return false;
+    const meaningful = first.length >= 5 && !/^(?:москв|moscow|moskou|moscou|moskova|vdnh)/iu.test(first);
+    return meaningful && query.has(stem(first)) || terms.filter(term => query.has(stem(term))).length >= 2;
   });
   return matches.length === 1 ? matches[0] : null;
 }
 
 const navigationAnswers = [
-  [/аэропорт|сим-карт|первые часы|airport|mobile internet/iu, 'arrival',
-    'Откройте «Первые часы в Москве». Там собраны варианты трансфера и связи.',
-    'Open the arrival guide for transfers and mobile internet.'],
-  [/афиш|\bevents?\b/iu, 'events', 'Откройте афишу Москвы.', 'Open the Moscow events listings.'],
-  [/ресторан|restaurant/iu, 'restaurants', 'Откройте раздел «Рестораны».', 'Open the restaurants section.'],
-  [/отел|гостиниц|hotel/iu, 'hotels', 'Откройте карту отелей.', 'Open the hotel map.'],
-  [/экскурс|гид|guided tour/iu, 'tours', 'Откройте раздел «Экскурсии».', 'Open the tours section.'],
-  [/обмен.{0,12}валют|currency exchange/iu, 'cash', 'Откройте раздел «Обмен валюты».', 'Open the currency exchange section.'],
-  [/посольств|контакт|embass|contacts/iu, 'contacts', 'Откройте контакты и посольства.', 'Open contacts and embassies.'],
-  [/маршрут|достопримечательн|routes?|places/iu, 'routes', 'Откройте маршруты и конструктор прогулки.', 'Open the routes and walk builder.'],
+  [/аэропорт|сим-карт|первые часы|airport|mobile internet|机场|مطار|हवाई अड्डा|aéroport|havaliman/iu, 'arrival'],
+  [/афиш|\bevents?\b|agenda|活动|فعاليات|कार्यक्रम|etkinlik/iu, 'events'],
+  [/ресторан|restaurant|餐厅|مطعم|रेस्तराँ|restoran/iu, 'restaurants'],
+  [/отел|гостиниц|hotel|hôtel|酒店|فندق|होटल|\botel/iu, 'hotels'],
+  [/экскурс|гид|guided tour|导览|جولات|भ्रमण|excursion|\bturlar/iu, 'tours'],
+  [/обмен.{0,12}валют|currency exchange|货币兑换|صرف العملات|मुद्रा विनिमय|change de devises|döviz/iu, 'cash'],
+  [/посольств|контакт|embass|contacts|联系方式|سفارة|दूतावास|ambassade|büyükelçilik/iu, 'contacts'],
+  [/маршрут|достопримечательн|routes?|places|路线|مسار|मार्ग|itinéraire|rota/iu, 'routes'],
 ];
 
 function catalogueAnswer(input, question, fallback = false) {
   const languageIndex = languages.indexOf(input.language);
+  const say = (key, values) => conciergeText(input.language, key, values);
   const result = (answer, pageIds, eventIds = [], placeIds = []) =>
     ({ answer, pageIds, eventIds, placeIds, itinerary: false, source: 'catalogue', ...(fallback ? { fallback: true } : {}) });
   if (entryTerms.test(question)) return result(entryGuidance[languageIndex], ['prepare']);
-  // Direct catalogue answers use the interface's Russian and English copy.
-  if (!['ru', 'en'].includes(input.language)) return null;
-  const isRussian = input.language === 'ru';
   const itinerary = (text, placeIds, eventIds = []) =>
     ({ ...result(text, ['routes'], eventIds, placeIds), itinerary: true });
   if (/теплоход|речн.{0,14}прогул|круиз|boat|river cruise/iu.test(question)) {
     return {
-      ...result(isRussian
-        ? 'Выбери дату прогулки у оператора. На его сайте можно проверить рейс, причал и купить билеты.'
-        : 'Choose a date with the cruise operator and check the departure pier and tickets.', ['tours']),
-      links: [{url: 'https://flotilla-radisson.ru/', label: isRussian ? 'Расписание и билеты у оператора' : 'Cruise schedule and tickets'}],
+      ...result(say('boat'), ['tours']),
+      links: [{url: 'https://flotilla-radisson.ru/', label: say('boatTickets')}],
     };
   }
   if (/зим(?:а|у|ой|н)|\bwinter\b/iu.test(question) &&
       (/москв|moscow|погуля|прогул|куда сход|walk/iu.test(question) || /^(?:зима|winter)[?!. ]*$/iu.test(question)) &&
       !eventTerms.test(question)) {
     const festival = events.find(item => item.id === 4001 && item.eventEnd >= moscowDate.format(new Date()));
-    const text = isRussian
-      ? 'Зимой в Москве можно прогуляться по ВДНХ и зайти в музей космонавтики, чтобы согреться. Начни у главного входа ВДНХ.'
-      : 'For a winter walk, start at the VDNKh entrance and warm up at the Museum of Cosmonautics.';
-    return itinerary(text, ['gate', 'vdnh', 'cosmos'], festival ? [festival.id] : []);
+    return itinerary(say('winterWalk'), ['gate', 'vdnh', 'cosmos'], festival ? [festival.id] : []);
   }
   if (/впервые (?:еду |поеду |приехал[аи]? )?в москв|пешеходн.{0,16}маршрут.{0,14}центр|first (?:time |trip )?(?:in |to )moscow|walk.{0,20}city cent/iu.test(question)) {
-    return itinerary(isRussian
-      ? 'Начни в Александровском саду, пройди через Красную площадь и закончи прогулку в Зарядье.'
-      : 'Start at Alexander Garden, walk through Red Square, and finish at Zaryadye.', ['alex', 'red', 'zaryadye']);
+    return itinerary(say('centreWalk'), ['alex', 'red', 'zaryadye']);
   }
-  if (/^(?:сегодня|today)[?! .]*$/iu.test(question)) {
+  if (todayOnly.test(question)) {
     const today = moscowDate.format(new Date());
     const hits = matchingEvents(question, { today, ...dateHints(today) }).slice(0, 5);
-    return result(hits.length
-      ? (isRussian ? 'Вот что есть сегодня в афише RuTour.' : 'Here is what RuTour lists for today.')
-      : (isRussian ? 'На сегодня в афише RuTour пока нет событий.' : 'RuTour has no listings for today.'),
-    ['events'], hits.map(item => item.id));
+    return { ...result(say(hits.length ? 'todayEvents' : 'todayEmpty'), ['events'], hits.map(item => item.id)),
+      canExplain: false, eventFilter: 'eventToday' };
   }
   const previous = Array.isArray(input.history) ? input.history.slice(-6) : [];
   const previousCards = previous.findLast(turn => turn?.role === 'assistant');
   const previousEvents = selectIds(previousCards?.eventIds, catalogueEventIds, 5);
   const previousQuestion = previous.findLast(turn => turn?.role === 'user' && typeof turn.text === 'string')?.text ?? '';
-  if (/^(?:привет|здравствуйте|добрый день|hello|hi|hey)[!. ]*$/iu.test(question)) {
-    return result(isRussian ? 'Привет! Спроси, какие события есть в афише или где найти раздел сайта.' :
-      'Hello! Ask about Moscow events or where to find a section of RuTour.', []);
+  if (/^(?:привет|здравствуйте|добрый день|hello|hi|hey|你好|您好|مرحبا|مرحبًا|नमस्ते|bonjour|salut|merhaba)[!. 。！]*$/iu.test(question)) {
+    return result(say('greeting'), []);
   }
-  const navigation = /^(?:где|как (?:найти|открыть|перейти)|where|how (?:to|do i) (?:find|open))/iu.test(question);
+  const navigation = /^(?:где|как (?:найти|открыть|перейти)|where|how (?:to|do i) (?:find|open)|在哪里|如何打开|أين|كيف أفتح|कहाँ|कैसे खोल|où|comment (?:trouver|ouvrir)|nerede|nasıl (?:bul|aç))/iu.test(question);
   if (navigation || fallback) {
     const section = navigationAnswers.find(([pattern]) => pattern.test(question));
-    if (section && section[1] !== 'events') return result(section[isRussian ? 2 : 3], [section[1]]);
+    if (section && section[1] !== 'events') return result(say('openSection', { section: say(section[1]) }), [section[1]]);
   }
   const today = moscowDate.format(new Date());
   const dates = {today, ...dateHints(today)};
-  const asksForList = /^(?:какие|что (?:есть|ид[её]т|проходит|будет|в афише|сегодня|завтра)|куда сходить|покажи(?:те)?|есть ли|what(?:'s| is| are)|show|any|are there)(?:[\s?!.,]|$)/iu.test(question);
+  const asksForList = /^(?:какие|что (?:есть|ид[её]т|проходит|будет|в афише|сегодня|завтра)|куда сходить|покажи(?:те)?|есть ли|what(?:'s| is| are)|show|any|are there|quels?|quelles?|affichez|y a-t-il|hangi|bugün|yarın|ما|هل|اعرض|कौन|क्या|दिखा)(?:[\s?!.,]|$)|(?:有哪些|什么|请显示|请问|有.*吗)/iu.test(question);
   const namesEventType = eventTerms.test(question);
   const refersToEvents = /^(?:а |and |what about)|из (?:них|этих)|of (?:these|them)/iu.test(question);
-  const ticketQuestion = /билет|стоим|цена|адрес|где проходит|где пройд|расписан|время сеанса|ticket|price|venue|where is it|schedule/iu.test(question);
+  const ticketQuestion = /билет|стоим|цена|адрес|где проходит|где пройд|расписан|время сеанса|ticket|price|venue|where is it|schedule|门票|地址|时间表|تذاكر|عنوان|أين|टिकट|पता|billet|tarif|lieu|horaire|bilet|adres|ücret/iu.test(question);
   const event = namedEvent(question, languageIndex) ??
     (ticketQuestion && previousEvents.length === 1 ? events.find(item => item.id === previousEvents[0]) : null);
   if (event && ticketQuestion) {
-    return result(isRussian ? 'Расписание, площадку и билеты уточни у организатора по ссылке в карточке.' :
-      'Check the venue, schedule and tickets with the organiser linked in the event card.', ['events'], [event.id]);
+    return result(say('eventTickets'), ['events'], [event.id]);
   }
   if (event && !findEventDays(question, dates).length) {
-    return result(event.summary[languageIndex] || event.summary[1], ['events'], [event.id]);
+    return result(event.summary[languageIndex] || say('eventDetails'), ['events'], [event.id]);
   }
   const dateQuery = findEventDays(question, dates).length > 0;
   if (dateQuery && refersToEvents && !namesEventType && previousEvents.length) {
@@ -204,54 +193,42 @@ function catalogueAnswer(input, question, fallback = false) {
     const candidates = events.filter(item => categories.length ? categories.includes(item.kind) :
       previousEvents.length !== 1 || previousEvents.includes(item.id));
     const hits = matchingEvents(question, dates, candidates);
-    return result(hits.length
-      ? (isRussian ? 'Вот что есть в афише на эту дату.' : 'Here are the listings for that date.')
-      : (isRussian ? 'В афише RuTour ничего не нашлось на эту дату.' : 'RuTour has no matching listings for that date.'),
-    ['events'], hits.slice(0, 5).map(item => item.id));
+    return result(say(hits.length ? 'datedEvents' : 'noDatedEvents'), ['events'], hits.slice(0, 5).map(item => item.id));
   }
   if (refersToEvents && previousEvents.length && !dateQuery && fallback) {
     return {
-      ...result(isRussian ? 'Вот карточки, которые мы обсуждали. Открой нужное событие для подробностей.' :
-        'Here are the events we discussed. Open a card for details.', ['events'], previousEvents),
+      ...result(say('discussedEvents'), ['events'], previousEvents),
       matchEvent: true,
     };
   }
   const mentionsPreference = /бесплат|платн|реб[её]н|дет[ье]|рядом|метро|стоим|билет|популяр|лучше|вечер|утром|free|child|near|price|ticket|best|evening/iu.test(question);
   const dateBrowsing = dateQuery && /куда сходить|что (?:есть|ид[её]т|проходит|будет)|things to do|where to go|what(?:'s| is) on/iu.test(question);
-  const wantsFree = /бесплат|\bfree\b/iu.test(question);
-  const wantsFamily = /для дете|с детьм|для реб[её]н|с реб[её]н|семейн|for children|with kids|family-friendly/iu.test(question);
+  const wantsFree = /бесплат|\bfree\b|免费|مجان|निःशुल्क|मुफ़्त|gratuit|ücretsiz/iu.test(question);
+  const wantsFamily = /для дете|с детьм|для реб[её]н|с реб[её]н|семейн|for children|with kids|family-friendly|儿童|للأطفال|बच्चों के लिए|pour enfants|çocuklar için/iu.test(question);
   if ((namesEventType || dateBrowsing || refersToEvents && previousEvents.length) && (wantsFree || wantsFamily)) {
     const candidates = namesEventType || !previousEvents.length ? events : events.filter(event => previousEvents.includes(event.id));
     const hits = matchingEvents(question, dates, candidates);
     const confirmed = hits.filter(event => event.summary.some(summary =>
       (!wantsFree || /вход свободный|бесплатный вход|free admission|free entry/iu.test(summary)) &&
       (!wantsFamily || /для детей|семейная программа|for children|family-friendly/iu.test(summary))));
-    const preference = wantsFree && wantsFamily ? ['бесплатный вход и программа для детей','free admission and a children’s programme'] :
-      wantsFree ? ['бесплатный вход','free admission'] : ['программа для детей','a children’s programme'];
+    const preference = say(wantsFree && wantsFamily ? 'freeKidsProgramme' : wantsFree ? 'freeEntry' : 'kidsProgramme');
     const answer = confirmed.length
-      ? (isRussian ? 'Вот подходящие события из афиши RuTour.' : 'Here are the matching RuTour listings.')
-      : (isRussian
-        ? `В афише нет подходящих событий с подтверждённым условием «${preference[0]}».${hits.length ? ' Ниже похожие варианты. Условия можно уточнить у организаторов.' : ''}`
-        : `RuTour has no matching event with confirmed ${preference[1]}.${hits.length ? ' These related listings link to the organisers.' : ''}`);
+      ? say('matchingEvents')
+      : say('unconfirmedEvents', { preference }) + (hits.length ? ' ' + say('similarEvents') : '');
     return { ...result(answer, ['events'], (confirmed.length ? confirmed : hits).slice(0, 5).map(event => event.id)), canExplain: false };
   }
   if ((namesEventType || dateBrowsing) && (fallback || ((asksForList || (namesEventType && dateQuery && question.split(/\s+/).length <= 4)) && !mentionsPreference))) {
     const hits = matchingEvents(question, dates).slice(0, 5);
-    const answer = hits.length
-      ? (isRussian ? 'Вот что есть в афише RuTour по твоему запросу.' : 'Here are the matching RuTour listings.')
-      : (isRussian ? 'В афише RuTour нет событий по этой дате или категории.' : 'RuTour has no listings for that date or category.');
+    const answer = say(hits.length ? 'matchingEvents' : 'noEvents');
     const response = result(answer, ['events'], hits.map(event => event.id));
     if (fallback && mentionsPreference && hits.length) {
       response.matchEvent = true;
-      response.answer = isRussian ? 'В каталоге есть эти события. Указанное условие можно уточнить в карточке.' :
-        'RuTour lists these events. Check the event cards for details about your preference.';
+      response.answer = say('checkEventPreference');
     }
     return response;
   }
   if (!fallback) return null;
-  return { ...result(isRussian
-    ? 'Спроси про событие, дату или раздел RuTour. Например: «Какие выставки завтра?»'
-    : 'Ask about an event, date, or section of RuTour. For example: “What exhibitions are on tomorrow?”', ['events', 'routes']),
+  return { ...result(say('catalogueFallback'), ['events', 'routes']),
     generalFallback: true };
 }
 
@@ -534,7 +511,7 @@ export function createRUtourServer(config) {
       const base = catalogueAnswer(input, question);
       const knowledge = answerKnowledge(input, question);
       const keepsCatalogue = base?.itinerary || base?.links?.length || base?.pageIds.some(id => ['events', 'prepare'].includes(id));
-      const prefersKnowledge = knowledge?.context?.kind === 'embassy' ||
+      const prefersKnowledge = knowledge?.attachment || knowledge?.context?.kind === 'embassy' ||
         (base?.itinerary && knowledge?.context?.kind === 'trip');
       const direct = keepsCatalogue && !prefersKnowledge ? base : knowledge ?? base;
       const mayExplain = modelConfigured && direct?.canExplain !== false && !practicalQuestion.test(question) &&

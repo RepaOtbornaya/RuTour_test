@@ -7,20 +7,31 @@ const conciergePageLabels = {
 };
 function conciergeIntro() {
  if(conciergeWorkersAI)return jt('Спросите о Москве, поездках или на общую тему.',
-   'Ask about Moscow, trips, or a general topic.', '可以询问莫斯科、旅行或一般话题。');
+   'Ask about Moscow, trips, or a general topic.', '可以询问莫斯科、旅行或一般话题。',
+   'اسأل عن موسكو أو السفر أو أي موضوع عام.', 'मॉस्को, यात्रा या किसी सामान्य विषय पर सवाल पूछें।',
+   'Posez une question sur Moscou, les voyages ou un sujet général.', 'Moskova, geziler veya genel bir konu hakkında soru sorun.');
  return jt('Спросите о Москве, Подмосковье, афише или контактах посольства.',
    'Ask about Moscow, the Moscow region, events or embassy contacts.',
-   '可以询问莫斯科、莫斯科州、活动或使馆联系方式。');
+   '可以询问莫斯科、莫斯科州、活动或使馆联系方式。',
+   'اسأل عن موسكو أو مقاطعة موسكو أو الفعاليات أو جهات الاتصال بالسفارات.',
+   'मॉस्को, उसके आसपास के क्षेत्र, कार्यक्रमों या दूतावास के संपर्कों के बारे में पूछें।',
+   'Posez une question sur Moscou, sa région, les événements ou les coordonnées d’une ambassade.',
+   'Moskova, çevresi, etkinlikler veya büyükelçiliklerin iletişim bilgileri hakkında soru sorun.');
 }
 function conciergeModelNotice() {
  if(!conciergeWorkersAI)return '';
  return `<p>${jt('Для генерации вопрос и последние реплики могут передаваться Cloudflare. Не вводите личные данные.',
   'To generate a reply, RuTour may send your question and recent messages to Cloudflare. Avoid sharing personal information.',
-  '为生成回复，RuTour 可能会将您的问题和最近的消息发送给 Cloudflare。请勿输入个人信息。')}</p>`;
+  '为生成回复，RuTour 可能会将您的问题和最近的消息发送给 Cloudflare。请勿输入个人信息。',
+  'لإنشاء الرد، قد يرسل RuTour سؤالك والرسائل الأخيرة إلى Cloudflare. تجنّب إدخال البيانات الشخصية.',
+  'उत्तर तैयार करने के लिए RuTour आपका सवाल और हाल के संदेश Cloudflare को भेज सकता है। निजी जानकारी साझा न करें।',
+  'Pour générer une réponse, RuTour peut transmettre votre question et les derniers messages à Cloudflare. Évitez les données personnelles.',
+  'RuTour yanıt oluşturmak için sorunuzu ve son iletileri Cloudflare’a gönderebilir. Kişisel bilgi girmeyin.')}</p>`;
 }
-function openConciergeEvents() {
- eventFilter='allEvents';
- go('home');
+function openConciergeEvents(filter='allEvents') {
+ eventFilter=filter==='eventToday'?'eventToday':'allEvents';
+ if(page==='home')render();
+ else go('home');
  const heading=$('#eventFilters')?.closest('section')?.querySelector('h2');
  if(heading)heading.tabIndex=-1;
  heading?.scrollIntoView({block:'start'});
@@ -56,12 +67,16 @@ function conciergePreferredTopics() {
   .map(topic=>conciergeInterests[topic]<0?'-'+topic:topic);
 }
 function conciergeQuickQuestion(id) {
- if(id==='metro')return jt('Покажи схему метро Москвы','Show the Moscow metro map','显示莫斯科地铁图');
- if(id==='metro-route')return jt('Построй маршрут на метро','Plan a metro route','规划地铁路线');
- return jt('Куда съездить в Подмосковье на день?','Where can I go on a day trip in the Moscow region?','莫斯科州有哪些适合一日游的地方？');
+ if(id==='metro')return jt('Покажи схему метро Москвы','Show the Moscow metro map','显示莫斯科地铁线路图',
+  'اعرض خريطة مترو موسكو','मॉस्को मेट्रो का नक्शा दिखाएँ','Afficher le plan du métro de Moscou','Moskova metro haritasını göster');
+ if(id==='metro-route')return jt('Построй маршрут на метро','Plan a metro route','规划地铁路线',
+  'خطّط لمسار المترو','मेट्रो मार्ग बनाएँ','Calculer un itinéraire en métro','Metro rotası oluştur');
+ return jt('Куда съездить в Подмосковье на день?','Where can I go on a day trip in the Moscow region?','莫斯科州有哪些适合一日游的地方？',
+  'إلى أين أذهب ليوم واحد في مقاطعة موسكو؟','मॉस्को ओब्लास्ट में एक दिन के लिए कहाँ घूमने जाएँ?',
+  'Que visiter en une journée dans l’oblast de Moscou ?', 'Moskova Oblastı’nda günübirlik nereleri gezebilirim?');
 }
 function conciergePage() {
- return `<div class="wrap journey-workspace"><div class="concierge-layout"><aside class="concierge-intro"><p class="kicker">RUTOUR ASSISTANT</p><h2>${t('concierge')}</h2><p>${conciergeIntro()}</p><div class="question-chips vertical">${['eventToday','prepare','centerWalk','boatTrip'].map(k=>`<button data-ask="${k}">${t(k)}</button>`).join('')}<button data-concierge-ask="region">${jt('Поездка в Подмосковье','Moscow region day trip','莫斯科州一日游')}</button><button data-concierge-ask="metro">${jt('Схема метро','Metro map','地铁图')}</button><button data-concierge-ask="metro-route">${jt('Маршрут на метро','Metro route','地铁路线')}</button></div><div class="dialoglinks"><button class="plain" id="resetConcierge">${t('routeReset')}</button><button class="plain" id="resetConciergeInterests" ${Object.keys(conciergeInterests).length?'':'hidden'}>${jt('Сбросить предпочтения','Clear preferences','清除偏好')}</button></div></aside><section class="concierge-conversation"><div id="conciergeMessages" class="conversation" role="log" aria-live="polite" aria-relevant="additions">${conciergeConversation()}</div><form id="assistantForm" class="ask-form"><label class="sr-only" for="assistantQuestion">${conciergePrompt()}</label><input id="assistantQuestion" maxlength="600" placeholder="${conciergePrompt()}" required autocomplete="off"><button class="btn" type="submit" ${conciergeRequest?"disabled":""}>${jt('Отправить','Send','发送','إرسال','भेजें','Envoyer','Gönder')}</button></form>${conciergeModelNotice()}<datalist id="conciergeMetroStations"></datalist></section></div><section id="conciergeRoute">${conciergeRouteMarkup()}</section></div>`;
+ return `<div class="wrap journey-workspace"><div class="concierge-layout"><aside class="concierge-intro"><p class="kicker">RUTOUR ASSISTANT</p><h2>${t('concierge')}</h2><p>${conciergeIntro()}</p><div class="question-chips vertical"><button data-concierge-ask="today">${t('eventToday')}</button>${['prepare','centerWalk','boatTrip'].map(k=>`<button data-ask="${k}">${t(k)}</button>`).join('')}<button data-concierge-ask="region">${jt('Поездка в Подмосковье','Moscow region day trip','莫斯科州一日游','رحلة في مقاطعة موسكو','मॉस्को ओब्लास्ट की सैर','Excursion dans l’oblast de Moscou','Moskova Oblastı gezisi')}</button><button data-concierge-ask="metro">${jt('Схема метро','Metro map','地铁图','خريطة المترو','मेट्रो का नक्शा','Plan du métro','Metro haritası')}</button><button data-concierge-ask="metro-route">${jt('Маршрут на метро','Metro route','地铁路线','مسار المترو','मेट्रो मार्ग','Itinéraire en métro','Metro rotası')}</button></div><div class="dialoglinks"><button class="plain" id="resetConcierge">${t('routeReset')}</button><button class="plain" id="resetConciergeInterests" ${Object.keys(conciergeInterests).length?'':'hidden'}>${jt('Сбросить предпочтения','Clear preferences','清除偏好','مسح التفضيلات','पसंद रीसेट करें','Effacer les préférences','Tercihleri temizle')}</button></div></aside><section class="concierge-conversation"><div id="conciergeMessages" class="conversation" role="log" aria-live="polite" aria-relevant="additions">${conciergeConversation()}</div><form id="assistantForm" class="ask-form"><label class="sr-only" for="assistantQuestion">${conciergePrompt()}</label><input id="assistantQuestion" maxlength="600" placeholder="${conciergePrompt()}" required autocomplete="off"><button class="btn" type="submit" ${conciergeRequest?"disabled":""}>${jt('Отправить','Send','发送','إرسال','भेजें','Envoyer','Gönder')}</button></form>${conciergeModelNotice()}<datalist id="conciergeMetroStations"></datalist></section></div><section id="conciergeRoute">${conciergeRouteMarkup()}</section></div>`;
 }
 function conciergeConversation() {
  return conciergeMessages.length ? conciergeMessages.map(m=>`<div class="chat-message ${m.role}"><span class="tiny">${m.role==='user'?jt('Вы','You','您','أنت','आप','Vous','Siz'):'RUtour'}</span>${m.role==='user'?`<p>${esc(m.text)}</p>`:`${m.fallback?`<p class="note">${jt('ИИ сейчас недоступен. Ответ из каталога RuTour.','AI is currently unavailable. Answer from the RuTour catalogue.','AI 暂不可用。以下是 RuTour 目录中的信息。')}</p>`:''}${conciergeResponseMarkup(m)}`}</div>`).join('') : `<div class="chat-welcome"><span class="assistant-mark" aria-hidden="true">✦</span><h2>${conciergePrompt()}</h2><p>${jt('Составим прогулку, найдём событие или разберёмся с поездкой. Выберите пример или напишите свой запрос.','Plan a walk, find an event or prepare for your trip. Choose an example or type your request.','规划散步、查找活动或准备旅程。请选择示例，或输入您的需求。')}</p></div>`;
@@ -241,7 +256,11 @@ async function answerConcierge(question) {
    if(typeof data.answer!=='string'||!Array.isArray(data.placeIds))throw new Error('Invalid answer');
    if(data.modelUnavailable)data.answer=jt('Сейчас ИИ недоступен. Попробуйте ещё раз позже. Афиша и справочник RuTour доступны.',
     'AI is temporarily unavailable. Try again later. RuTour listings and the directory are available.',
-    'AI 暂时不可用，请稍后再试。RuTour 的活动和指南仍可使用。');
+    'AI 暂时不可用，请稍后再试。RuTour 的活动和指南仍可使用。',
+    'المساعد الذكي غير متاح مؤقتًا. حاول لاحقًا. لا يزال دليل RuTour وقائمة الفعاليات متاحين.',
+    'एआई अभी उपलब्ध नहीं है। बाद में दोबारा कोशिश करें। RuTour की कार्यक्रम सूची और निर्देशिका उपलब्ध हैं।',
+    'L’IA est temporairement indisponible. Réessayez plus tard. L’agenda et le guide RuTour restent accessibles.',
+    'Yapay zekâ geçici olarak kullanılamıyor. Daha sonra tekrar deneyin. RuTour etkinlik takvimi ve rehberi kullanılabilir.');
    const places=data.placeIds.map(cataloguePlace).filter(Boolean);
    const intent=data.fallback?conciergeIntent(question):'';
    if(data.fallback&&(['directions','add','remove','short','replace'].includes(intent)||
@@ -256,7 +275,7 @@ async function answerConcierge(question) {
    const message={role:'assistant',kind:'generated',text:data.answer,placeIds,pageIds,eventIds,
     links:Array.isArray(data.links)?data.links:[],groups:Array.isArray(data.groups)?data.groups:[],
     attachment:data.attachment,context:data.context,interest:data.interest,
-    metroPlanner:data.metroPlanner,metroRoute:data.metroRoute,incomplete:data.incomplete,
+    metroPlanner:data.metroPlanner,metroRoute:data.metroRoute,incomplete:data.incomplete,eventFilter:data.eventFilter,
    };
    learnConciergeInterest(message.interest,1);
    const clear=$('#resetConciergeInterests');
@@ -322,19 +341,21 @@ function conciergeMetroMarkup() {
  const src='/metro-moscow.svg?v=20260905';
  return `<figure style="margin:0 0 1rem">
   <a href="${src}" target="_blank" rel="noopener noreferrer"><img src="${src}" width="1320" height="1900" loading="lazy"
-    alt="${jt('Схема линий метро Москвы, МЦК и МЦД','Moscow Metro, Central Circle and Central Diameters map','莫斯科地铁线路图')}"
+    alt="${jt('Схема линий метро Москвы, МЦК и МЦД','Moscow Metro, Central Circle and Central Diameters map','莫斯科地铁线路图',
+     'خريطة مترو موسكو','मॉस्को मेट्रो का नक्शा','Plan du métro de Moscou','Moskova metro haritası')}"
     style="display:block;width:min(100%,36rem);height:auto;background:white;border-radius:.5rem"></a>
   <figcaption class="note">${ext('https://commons.wikimedia.org/wiki/File:Moscow_metro_map_sb.svg','Sameboat, IKhitron')} ·
     ${ext('https://creativecommons.org/licenses/by-sa/4.0/','CC BY-SA 4.0')}</figcaption></figure>`;
 }
 function conciergeMetroPlanner(planner) {
- return `<form class="metro-journey-form" aria-label="${jt('Маршрут между станциями','Route between stations','站间路线')}"
+ return `<form class="metro-journey-form" aria-label="${jt('Маршрут между станциями','Route between stations','站间路线',
+  'مسار بين محطتين','स्टेशनों के बीच मार्ग','Itinéraire entre deux stations','İstasyonlar arası rota')}"
   style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.75rem;align-items:end;margin-bottom:1rem">
-  <label>${jt('Откуда','From','出发站')}<input name="metroFrom" list="conciergeMetroStations" value="${esc(planner.from||'')}"
-   placeholder="${jt('Например, Сокол','For example, Сокол','例如 Сокол')}" maxlength="100" required style="width:100%"></label>
-  <label>${jt('Куда','To','到达站')}<input name="metroTo" list="conciergeMetroStations" value="${esc(planner.to||'')}"
-   placeholder="${jt('Например, Курская','For example, Курская','例如 Курская')}" maxlength="100" required style="width:100%"></label>
-  <button type="submit" class="btn">${jt('Построить маршрут','Plan route','规划路线')}</button>
+  <label>${jt('Откуда','From','出发站','محطة الانطلاق','प्रस्थान स्टेशन','Départ','Başlangıç')}<input name="metroFrom" list="conciergeMetroStations" value="${esc(planner.from||'')}"
+   placeholder="${jt('Например, Сокол','For example, Сокол','例如 Сокол','مثل Сокол','उदाहरण: Сокол','Par exemple, Сокол','Örneğin Сокол')}" maxlength="100" required style="width:100%"></label>
+  <label>${jt('Куда','To','到达站','محطة الوصول','गंतव्य स्टेशन','Arrivée','Varış')}<input name="metroTo" list="conciergeMetroStations" value="${esc(planner.to||'')}"
+   placeholder="${jt('Например, Курская','For example, Курская','例如 Курская','مثل Курская','उदाहरण: Курская','Par exemple, Курская','Örneğin Курская')}" maxlength="100" required style="width:100%"></label>
+  <button type="submit" class="btn">${jt('Построить маршрут','Plan route','规划路线','احسب المسار','मार्ग बनाएँ','Calculer l’itinéraire','Rota oluştur')}</button>
  </form>`;
 }
 
@@ -342,15 +363,21 @@ function metroPlural(count, singular, few, many) {
  const last=count%10, lastTwo=count%100;
  return last===1&&lastTwo!==11?singular:last>=2&&last<=4&&!(lastTwo>=12&&lastTwo<=14)?few:many;
 }
-function metroNumber(count, ruForms, enForms) {
- return count+' '+jt(metroPlural(count,...ruForms),count===1?enForms[0]:enForms[1],enForms[1]);
+function metroNumber(count, kind) {
+ const number=new Intl.NumberFormat(lang).format(count);
+ return kind==='stops'?jt(
+  `${number} ${metroPlural(count,'остановка','остановки','остановок')}`,`${number} ${count===1?'stop':'stops'}`,`${number} 站`,
+  `المحطات: ${number}`,`${number} स्टेशन`,`${number} ${count===1?'arrêt':'arrêts'}`,`${number} durak`):
+  jt(`${number} ${metroPlural(count,'пересадка','пересадки','пересадок')}`,`${number} ${count===1?'transfer':'transfers'}`,`换乘 ${number} 次`,
+  `التبديلات: ${number}`,`${number} बार लाइन बदलें`,`${number} ${count===1?'correspondance':'correspondances'}`,`${number} aktarma`);
 }
 function metroMinutes(minutes) {
- return jt(`${minutes} мин`,`${minutes} min`,`${minutes} 分钟`);
+ const number=new Intl.NumberFormat(lang).format(minutes);
+ return jt(`${number} мин`,`${number} min`,`${number} 分钟`,`${number} د`,`${number} मिनट`,`${number} min`,`${number} dk`);
 }
 function metroRouteMap(route) {
  const {map}=route;
- const label=`${jt('Карта маршрута','Route map','路线图')} ${route.from} → ${route.to}`;
+ const label=`${jt('Карта маршрута','Route map','路线图','خريطة المسار','मार्ग का नक्शा','Carte de l’itinéraire','Rota haritası')} ${route.from} → ${route.to}`;
  const center=([x,y])=>`cx="${esc(x)}" cy="${esc(y)}"`;
  return `<figure style="margin:0 0 1rem">
   <svg viewBox="0 0 ${Number(map.width)} ${Number(map.height)}" role="img" aria-label="${esc(label)}"
@@ -366,53 +393,61 @@ function metroRouteMap(route) {
       <text x="${esc(marker.labelPoint[0])}" y="${esc(marker.labelPoint[1])}" dy=".35em" fill="white"
         style="font:700 12px system-ui" text-anchor="middle">${esc(marker.label)}</text>`).join('')}
   </svg>
-  <figcaption class="note">A — ${esc(route.from)} · B — ${esc(route.to)} · ${jt('Цифры отмечают пересадки.','Numbers mark transfers.','数字标记换乘。')}</figcaption>
+  <figcaption class="note">A — ${esc(route.from)} · B — ${esc(route.to)} · ${jt('Цифры отмечают пересадки.','Numbers mark transfers.','数字标记换乘。',
+   'الأرقام تشير إلى نقاط التبديل.','अंक लाइन बदलने के स्थान बताते हैं।','Les chiffres signalent les correspondances.','Sayılar aktarmaları gösterir.')}</figcaption>
  </figure>`;
 }
 function metroRouteHeadline(route) {
- const counts=metroNumber(route.stops,['остановка','остановки','остановок'],['stop','stops']);
- const transfers=metroNumber(route.transfers,['пересадка','пересадки','пересадок'],['transfer','transfers']);
- return `${route.time?`<strong>${jt('Примерно','About','约')} ${metroMinutes(route.time.totalMinutes)}</strong> · `:''}${counts} · ${transfers}`;
+ const counts=metroNumber(route.stops,'stops');
+ const transfers=metroNumber(route.transfers,'transfers');
+ return `${route.time?`<strong>${jt('Примерно','About','约','نحو','लगभग','Environ','Yaklaşık')} ${metroMinutes(route.time.totalMinutes)}</strong> · `:''}${counts} · ${transfers}`;
 }
 function conciergeMetroRouteMarkup(route) {
  const time=route.time;
  const breakdown=time?[
-  time.trainMinutes?`${jt('В поездах','On trains','乘车')} ${metroMinutes(time.trainMinutes)}`:'',
-  time.transferMinutes?`${jt('Пересадки','Transfers','换乘')} ${metroMinutes(time.transferMinutes)}`:'',
-  time.firstWaitMinutes?`${jt('Ожидание первого поезда','Initial wait','首班车等待')} ${metroMinutes(time.firstWaitMinutes)}`:'',
+  time.trainMinutes?`${jt('В поездах','On trains','乘车','في القطار','ट्रेन में','En train','Trende')} ${metroMinutes(time.trainMinutes)}`:'',
+  time.transferMinutes?`${jt('Пересадки','Transfers','换乘','التبديل','लाइन बदलने में','Correspondances','Aktarmalar')} ${metroMinutes(time.transferMinutes)}`:'',
+  time.firstWaitMinutes?`${jt('Ожидание первого поезда','Initial wait','首班车等待','انتظار أول قطار','पहली ट्रेन का इंतज़ार','Attente du premier train','İlk treni bekleme')} ${metroMinutes(time.firstWaitMinutes)}`:'',
  ].filter(Boolean).join(' · '):'';
  let transfer=0;
  const lineBadge=line=>`<strong style="display:inline-block;background:${esc(line.color)};color:white;border-radius:.3rem;
-   padding:.05rem .4rem;min-width:1.55em;text-align:center">${esc(line.id)}</strong> ${esc(line.name)}`;
+   padding:.05rem .4rem;min-width:1.55em;text-align:center">${esc(line.id)}</strong> ${esc(jt(line.name,'Line','线路','الخط','लाइन','Ligne','Hat'))}`;
  return `${breakdown?`<p class="note">${breakdown}</p>`:''}${metroRouteMap(route)}
   <ol style="padding-left:1.45rem">${route.steps.map(step=>{
    if(step.kind==='transfer'){
     transfer++;
     const change=step.mode==='branch'
-     ? jt(`На станции «${step.from}» пересядьте на поезд другого направления.`,`At ${step.from}, change to the other branch service.`)
+     ? jt(`На станции «${step.from}» пересядьте на поезд другого направления.`,`At ${step.from}, change to the other branch service.`,
+       `在 ${step.from} 站换乘另一支线。`,`في محطة ${step.from} بدّل إلى قطار الفرع الآخر.`,
+       `${step.from} पर दूसरी शाखा की ट्रेन लें।`,`À ${step.from}, prenez un train de l’autre branche.`,`${step.from} istasyonunda diğer kolun trenine geçin.`)
      : jt(`Со станции «${step.from}» (линия ${step.fromLine}) перейдите на «${step.to}».`,
-       `Walk from ${step.from} (line ${step.fromLine}) to ${step.to}.`);
+       `Walk from ${step.from} (line ${step.fromLine}) to ${step.to}.`,
+       `从 ${step.from}（${step.fromLine} 号线）步行至 ${step.to}。`,`امشِ من ${step.from} (الخط ${step.fromLine}) إلى ${step.to}.`,
+       `${step.from} (लाइन ${step.fromLine}) से ${step.to} तक पैदल जाएँ।`,
+       `Allez à pied de ${step.from} (ligne ${step.fromLine}) à ${step.to}.`,`${step.from} (hat ${step.fromLine}) istasyonundan ${step.to} istasyonuna yürüyün.`);
     const timing=Number.isFinite(step.minutes)?` · ≈ ${metroMinutes(step.minutes)}`:'';
-    const wait=step.waitMinutes?`<p class="note">${jt('Переход','Walk','步行')} ${metroMinutes(step.walkMinutes)} ·
-     ${jt('Ожидание поезда','Train wait','候车')} ${metroMinutes(step.waitMinutes)}</p>`:'';
-    return `<li style="margin-bottom:.75rem"><strong>${jt('Пересадка','Transfer','换乘')} ${transfer}${timing}</strong><br>
+    const wait=step.waitMinutes?`<p class="note">${jt('Переход','Walk','步行','المشي','पैदल','À pied','Yürüyüş')} ${metroMinutes(step.walkMinutes)} ·
+     ${jt('Ожидание поезда','Train wait','候车','انتظار القطار','ट्रेन का इंतज़ार','Attente du train','Tren bekleme')} ${metroMinutes(step.waitMinutes)}</p>`:'';
+    return `<li style="margin-bottom:.75rem"><strong>${jt('Пересадка','Transfer','换乘','تبديل','लाइन बदलें','Correspondance','Aktarma')} ${transfer}${timing}</strong><br>
       ${esc(change)}<br>${lineBadge(step.line)}${wait}</li>`;
    }
    const stations=step.names.length-1;
-   const details=stations>1?`<details><summary>${jt('Станции по пути','Stations along the way','沿途车站')}</summary>
+   const details=stations>1?`<details><summary>${jt('Станции по пути','Stations along the way','沿途车站','المحطات على المسار','रास्ते के स्टेशन','Stations traversées','Güzergâhtaki istasyonlar')}</summary>
     <p>${esc(step.names.join(' → '))}</p></details>`:'';
    return `<li style="margin-bottom:.75rem">${lineBadge(step.line)}<br>
-     ${esc(step.from)} → ${esc(step.to)} · ${metroNumber(stations,['остановка','остановки','остановок'],['stop','stops'])}${Number.isFinite(step.minutes)?` · ≈ ${metroMinutes(step.minutes)}`:''}.
-     ${stations>1?esc(jt(`Следующая станция после посадки — «${step.names[1]}».`,`The next stop is ${step.names[1]}.`)):''}
+     ${esc(step.from)} → ${esc(step.to)} · ${metroNumber(stations,'stops')}${Number.isFinite(step.minutes)?` · ≈ ${metroMinutes(step.minutes)}`:''}.
+     ${stations>1?esc(jt(`Следующая станция после посадки — «${step.names[1]}».`,`The next stop is ${step.names[1]}.`,`下一站：${step.names[1]}。`,
+      `المحطة التالية: ${step.names[1]}.`,`अगला स्टेशन: ${step.names[1]}।`,`Prochain arrêt : ${step.names[1]}.`,`Sonraki durak: ${step.names[1]}.`)):''}
      ${details}</li>`;
   }).join('')}</ol>`;
 }
 function conciergeMetroVariantsMarkup(route) {
  const titles={
-  fastest:jt('Самый быстрый','Fastest','用时最短'),
-  'fewest-transfers':jt('Минимум пересадок','Fewest transfers','换乘最少'),
-  both:jt('Самый быстрый с минимумом пересадок','Fastest with the fewest transfers','用时和换乘均最少'),
-  direct:jt('Без пересадок','Direct route','无需换乘'),
+  fastest:jt('Самый быстрый','Fastest','用时最短','الأسرع','सबसे तेज़','Le plus rapide','En hızlı'),
+  'fewest-transfers':jt('Минимум пересадок','Fewest transfers','换乘最少','أقل تبديل','सबसे कम बार लाइन बदलें','Le moins de correspondances','En az aktarma'),
+  both:jt('Самый быстрый с минимумом пересадок','Fastest with the fewest transfers','用时和换乘均最少',
+   'الأسرع بأقل عدد من التبديلات','सबसे तेज़ और कम से कम बार लाइन बदलें','Le plus rapide avec le moins de correspondances','En hızlı ve en az aktarmalı'),
+  direct:jt('Без пересадок','Direct route','无需换乘','مسار مباشر','सीधा मार्ग','Itinéraire direct','Aktarmasız rota'),
  };
  const alternatives=Array.isArray(route.alternatives)?route.alternatives:[];
  const options=alternatives.length?[route,...alternatives].map(option=>
@@ -424,10 +459,18 @@ function conciergeMetroVariantsMarkup(route) {
    <p>${metroRouteHeadline(route)}</p>${conciergeMetroRouteMarkup(route)}`;
  return `${options}
   ${route.time?`<p class="note">${jt('Время от платформы до платформы. Оценка зависит от интервалов поездов и темпа ходьбы.',
-   'Platform-to-platform estimate. Train frequency and walking pace affect the time.','时间按站台到站台估算，取决于发车间隔和步行速度。')}</p>`:''}
+   'Platform-to-platform estimate. Train frequency and walking pace affect the time.','时间按站台到站台估算，取决于发车间隔和步行速度。',
+   'تقدير للوقت من الرصيف إلى الرصيف. يتغيّر بحسب فواصل القطارات وسرعة المشي.',
+   'समय प्लेटफ़ॉर्म से प्लेटफ़ॉर्म तक का अनुमान है। यह ट्रेनों के अंतराल और चलने की रफ़्तार पर निर्भर करता है।',
+   'Estimation de quai à quai. Elle dépend de la fréquence des trains et de la vitesse de marche.',
+   'Perondan perona tahmini süre. Sefer aralığına ve yürüyüş hızına bağlıdır.')}</p>`:''}
   <p class="note">${jt('Актуальные изменения движения проверяйте на портале «Московский транспорт».',
-   'Check Moscow Transport for temporary service changes.','临时运行调整请查询莫斯科交通门户。')}
-   ${ext('https://ru.wikipedia.org/wiki/Список_станций_Московского_метрополитена?oldid=156057508',jt('Данные о станциях','Station data','车站数据'))} ·
+   'Check Moscow Transport for temporary service changes.','临时运行调整请查询莫斯科交通门户。',
+   'راجع بوابة النقل في موسكو للتحقّق من التغييرات المؤقتة.',
+   'सेवा में अस्थायी बदलाव के लिए मॉस्को ट्रांसपोर्ट पोर्टल देखें।',
+   'Consultez le portail des transports de Moscou pour les changements temporaires.',
+   'Geçici değişiklikler için Moskova Ulaşım portalını kontrol edin.')}
+   ${ext('https://ru.wikipedia.org/wiki/Список_станций_Московского_метрополитена?oldid=156057508',jt('Данные о станциях','Station data','车站数据','بيانات المحطات','स्टेशन डेटा','Données des stations','İstasyon verileri'))} ·
    ${ext('https://creativecommons.org/licenses/by-sa/4.0/','CC BY-SA 4.0')}</p>`;
 }
 
@@ -447,8 +490,8 @@ function bindConciergeMetroPlanner() {
   event.preventDefault();
   const from=form.elements.metroFrom.value.trim();
   const to=form.elements.metroTo.value.trim();
-  if(from&&to)answerConcierge(jt(`Маршрут на метро от «${from}» до «${to}»`,
-   `Metro route from «${from}» to «${to}»`, `Metro route from «${from}» to «${to}»`));
+  if(from&&to)answerConcierge(jt('Маршрут на метро','Metro route','地铁路线','مسار المترو','मेट्रो मार्ग','Itinéraire en métro','Metro rotası')+
+   `: «${from}» → «${to}»`);
  });
 }
 function conciergeFeedbackMarkup(message) {
@@ -456,27 +499,33 @@ function conciergeFeedbackMarkup(message) {
  const index=conciergeMessages.indexOf(message);
  return `<div class="dialoglinks">
   <button class="plain" type="button" data-concierge-feedback="${index}" data-choice="1" aria-pressed="${message.vote===1}">
-    ${jt('Полезно','Helpful','有帮助')}</button>
+    ${jt('Полезно','Helpful','有帮助','مفيد','उपयोगी','Utile','Yararlı')}</button>
   <button class="plain" type="button" data-concierge-feedback="${index}" data-choice="-1" aria-pressed="${message.vote===-1}">
-    ${jt('Не помогло','Not helpful','没有帮助')}</button></div>`;
+    ${jt('Не помогло','Not helpful','没有帮助','غير مفيد','मदद नहीं मिली','Pas utile','Yararlı değil')}</button></div>`;
 }
 function conciergeResponseMarkup(m) {
- const pageAction=k=>`<button class="btn secondary" data-page="${k}">${t(conciergePageLabels[k]??k)}</button>`;
+ const pageAction=k=>`<button class="btn secondary" data-page="${k}" ${k==='events'&&m.eventFilter==='eventToday'?'data-concierge-filter="eventToday"':''}>${t(conciergePageLabels[k]??k)}</button>`;
  if(m.kind==='pending'){
   if(m.partial)return `<p data-concierge-preview aria-live="off" style="white-space:pre-line">${esc(m.partial)}</p>`;
   const status=m.waitingForServer?
-   jt('Сервер запускается. Вопрос отправится автоматически.','The server is starting. Your question will be sent automatically.','服务器正在启动，你的问题将自动发送。'):
-   m.slow?jt('Ответ занимает больше времени…','This is taking a little longer…','回复需要一点时间…'):
-    jt('Готовлю ответ…','Preparing an answer…','正在准备回复…');
+   jt('Сервер запускается. Вопрос отправится автоматически.','The server is starting. Your question will be sent automatically.','服务器正在启动，你的问题将自动发送。',
+    'يبدأ الخادم العمل. سيُرسَل سؤالك تلقائيًا.','सर्वर शुरू हो रहा है। आपका सवाल अपने आप भेज दिया जाएगा।',
+    'Le serveur démarre. Votre question sera envoyée automatiquement.','Sunucu başlatılıyor. Sorunuz otomatik olarak gönderilecek.'):
+   m.slow?jt('Ответ занимает больше времени…','This is taking a little longer…','回复需要一点时间…',
+    'يستغرق الردّ وقتًا أطول قليلًا…','उत्तर में थोड़ा और समय लग रहा है…','La réponse prend un peu plus de temps…','Yanıt biraz daha uzun sürüyor…'):
+    jt('Готовлю ответ…','Preparing an answer…','正在准备回复…','جارٍ إعداد الردّ…','उत्तर तैयार हो रहा है…','Préparation de la réponse…','Yanıt hazırlanıyor…');
   return `<p role="status">${status}</p>`;
  }
  if(m.kind==='generated'){
   const events=m.eventIds.map(id=>NEWS.find(event=>event.id===id)).filter(Boolean);
   return `<p style="white-space:pre-line">${esc(m.text)}</p>
     ${m.incomplete?`<p class="note">${jt('Ответ прервался. Можно отправить вопрос ещё раз.',
-     'The reply was interrupted. You can send the question again.','回复已中断，可以重新发送问题。')}</p>`:''}
-    ${m.aiText?`<p><strong>${jt('Совет помощника','Assistant’s suggestion','助手建议')}</strong><br>${esc(m.aiText)}</p>`:''}
-    ${m.aiPending?`<p class="note" role="status">${jt('ИИ дополняет ответ…','AI is adding to the answer…','AI 正在补充回答…')}</p>`:''}
+     'The reply was interrupted. You can send the question again.','回复已中断，可以重新发送问题。',
+     'انقطع الردّ. يمكنك إعادة إرسال السؤال.','उत्तर बीच में रुक गया। आप सवाल फिर से भेज सकते हैं।',
+     'La réponse a été interrompue. Vous pouvez renvoyer votre question.','Yanıt kesildi. Sorunuzu yeniden gönderebilirsiniz.')}</p>`:''}
+    ${m.aiText?`<p><strong>${jt('Совет помощника','Assistant’s suggestion','助手建议','اقتراح المساعد','सहायक का सुझाव','Suggestion de l’assistant','Asistanın önerisi')}</strong><br>${esc(m.aiText)}</p>`:''}
+    ${m.aiPending?`<p class="note" role="status">${jt('ИИ дополняет ответ…','AI is adding to the answer…','AI 正在补充回答…','يستكمل الذكاء الاصطناعي الردّ…',
+     'एआई उत्तर में और जानकारी जोड़ रहा है…','L’IA complète la réponse…','Yapay zekâ yanıtı tamamlıyor…')}</p>`:''}
     ${conciergeContactsMarkup(m.groups)}
     ${m.attachment==='metro'?conciergeMetroMarkup():''}
     ${m.metroPlanner?conciergeMetroPlanner(m.metroPlanner):''}
@@ -525,7 +574,7 @@ function bindConciergeActions() {
    option.setAttribute('aria-pressed',String(Number(option.dataset.choice)===message.vote));
   });
  });
- document.querySelectorAll('.concierge-conversation [data-page]').forEach(b=>b.onclick=()=>b.dataset.page==='events'?openConciergeEvents():go(b.dataset.page));
+ document.querySelectorAll('.concierge-conversation [data-page]').forEach(b=>b.onclick=()=>b.dataset.page==='events'?openConciergeEvents(b.dataset.conciergeFilter):go(b.dataset.page));
  document.querySelectorAll('[data-stop-remove]').forEach(b=>b.onclick=()=>{conciergeRoute=conciergeRoute.filter(id=>id!==b.dataset.stopRemove);refreshConcierge();});
  document.querySelectorAll('[data-stop-shift]').forEach(b=>b.onclick=()=>{const i=+b.dataset.stopShift,j=i+(+b.dataset.offset);if(j<0||j>=conciergeRoute.length)return;[conciergeRoute[i],conciergeRoute[j]]=[conciergeRoute[j],conciergeRoute[i]];refreshConcierge();});
  $('#editConciergeWalk').onclick=()=>{walkSelection=conciergeRoute.filter(id=>stops.some(p=>p.id===id));walkBuilderOpen=true;go('routes');};
@@ -536,7 +585,8 @@ function bindConcierge() {
  questionField.oninput=warmConcierge;
  warmConcierge();
  document.querySelectorAll('[data-concierge-ask]').forEach(button=>{
-  button.onclick=()=>answerConcierge(conciergeQuickQuestion(button.dataset.conciergeAsk));
+  button.onclick=()=>button.dataset.conciergeAsk==='today'?openConciergeEvents('eventToday'):
+   answerConcierge(conciergeQuickQuestion(button.dataset.conciergeAsk));
  });
  $('#resetConciergeInterests').onclick=event=>{
   conciergeInterests={};

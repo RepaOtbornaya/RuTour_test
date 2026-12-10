@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { conciergeText } from './concierge-i18n.mjs';
 
 const network = JSON.parse(await readFile(new URL('./metro-network.json', import.meta.url), 'utf8'));
 const stations = new Map(network.stations.map(station => [station.id, station]));
@@ -56,8 +57,8 @@ export const metroStationChoices = [...stations.values()]
   .map(station => `${station.name} (${station.line})`);
 
 const metroPage = 'https://transport.mos.ru/metro/map';
-const signals = /метро|мцк|subway|\bmetro\b|\bmcc\b/iu;
-const routeWords = /маршрут|проезд|ехат|добра|еду|пересад|сколько (?:займ|времени|минут)|время в пути|route|how (?:to|do i) get|how long|travel/iu;
+const signals = /метро|мцк|subway|\bm[ée]tro\b|\bmcc\b|地铁|مترو|मेट्रो/iu;
+const routeWords = /маршрут|проезд|ехат|добра|еду|пересад|сколько (?:займ|времени|минут)|время в пути|route|how (?:to|do i) get|how long|travel|路线|换乘|مسار|طريقة الوصول|मार्ग|रास्ता|itinéraire|trajet|rota|aktarma/iu;
 const fewerChanges = /(?:меньше|минимум(?:ом)?|минимальн\p{L}*(?: числ\p{L}*| количеств\p{L}*)?) пересад|fewest transfers|fewer transfers/iu;
 const fastest = /быстр\p{L}*|fastest/iu;
 const noChanges = /без пересад|direct (?:train|route)|no transfers/iu;
@@ -69,9 +70,13 @@ function parseEndpoints(question) {
     .replace(/(?:[,;]\s*|\s+и\s+)(?:(?:покажи|подскажи|напиши|скажи)\s+)?(?:где пересесть|где пересад|на карте|где делать пересадки|сколько (?:займ[её]т|длится) пересадка)\S*\s*[?!.]*$/iu, '')
     .replace(/(?:,?\s+(?:(?:на|по)\s+(?:метро|мцк)|по времени|без пересадок|с минимумом пересадок|минимум пересадок|меньше пересадок|by metro|on the metro|no transfers|fewest transfers))+\s*[?!.]*$/iu, '');
   return sanitized.match(/(?:^|\s)(?:от|из|from)\s+(.+?)\s+(?:до|в|на|to)\s+(.+)$/iu)?.slice(1) ??
+    sanitized.match(/(?:^|\s)de\s+(.+?)\s+à\s+(.+)$/iu)?.slice(1) ??
+    sanitized.match(/从\s*(.+?)\s*到\s*(.+?)[。！？?]?$/u)?.slice(1) ??
+    sanitized.match(/(?:^|\s)من\s+(.+?)\s+إلى\s+(.+)$/u)?.slice(1) ??
+    sanitized.match(/(?:^|\s)(.+?)\s+से\s+(.+?)\s+तक[।?]?$/u)?.slice(1) ??
     sanitized.match(/(?:^|\s)с\s+(?!(?:минимумом|минимальн\p{L}*)\s)(.+?)\s+(?:до|в|на)\s+(.+)$/iu)?.slice(1) ??
     sanitized.match(/(?:между|between)\s+(.+?)\s+(?:и|and)\s+(.+)$/iu)?.slice(1) ??
-    sanitized.replace(/^(?:(?:постройте?\s+|построй\s+)?(?:маршрут(?: на метро| метро)?|metro route)\s*[:\s]*)/iu, '')
+    sanitized.replace(/^(?:(?:постройте?\s+|построй\s+)?(?:маршрут(?: на метро| метро)?|metro route|itinéraire en métro|metro rotası|地铁路线|مسار المترو|मेट्रो मार्ग)\s*[:：\s]*)/iu, '')
       .match(/^(.+?)\s*(?:→|->|\s[—–-]\s)\s*(.+)$/u)?.slice(1);
 }
 
@@ -239,7 +244,7 @@ function describeMetroPath(path, goal) {
 }
 
 export function answerMetroRoute(input, question) {
-  const ru = input.language === 'ru';
+  const say = (key, values) => conciergeText(input.language, key, values);
   const explicit = signals.test(question);
   const pair = parseEndpoints(question);
   const isRouteQuestion = routeWords.test(question) || (pair && /→|->|\s[—–-]\s/u.test(question));
@@ -250,26 +255,24 @@ export function answerMetroRoute(input, question) {
   if (!explicit && (!start.length || !end.length || !isRouteQuestion && !/^(?:от|из|с|from|между|between)\s/iu.test(question))) return null;
 
   const response = (answer, fields = {}) => ({ answer, pageIds: [], eventIds: [], placeIds: [],
-    itinerary: false, source: 'guide', links: [{url: metroPage, label: ru ? 'Официальная схема метро' : 'Official metro map'}], ...fields });
+    itinerary: false, source: 'guide', links: [{url: metroPage, label: say('officialMetro')}], ...fields });
   const planner = { metroPlanner: { from: pair?.[0]?.slice(0, 100) ?? '', to: pair?.[1]?.slice(0, 100) ?? '' } };
-  if (!pair) return response(ru ? 'Укажите две станции метро или МЦК.' : 'Enter two Moscow Metro or Central Circle stations.', planner);
+  if (!pair) return response(say('chooseStations'), planner);
   if (!start.length || !end.length) {
     const missing = [!start.length && pair[0], !end.length && pair[1]].filter(Boolean).map(name=>`«${name.slice(0,100).trim()}»`).join(', ');
-    return response(ru ? `Не нашёл в схеме метро и МЦК ${missing}. Проверьте название или выберите станцию из списка.`
-      : `I could not find ${missing} in the Metro or Central Circle. Check the name or select a station.`, planner);
+    return response(say('stationMissing', { names:missing }), planner);
   }
   const ambiguous = [start, end].find(matches => !sameInterchange(matches));
   if (ambiguous) {
     const options = ambiguous.map(station => `${station.name} (${station.line})`).join(', ');
-    return response(ru ? `Уточните линию станции. Варианты — ${options}.` : `Choose the station’s line. Options are ${options}.`, planner);
+    return response(say('stationAmbiguous', { options }), planner);
   }
   const startIds = start.map(s => s.id);
   const endIds = end.map(s => s.id);
   const direct = noChanges.test(question);
   const quickest = shortestMetroPath(startIds, endIds, { direct });
-  if (!quickest) return response(ru ? 'Между этими станциями нет маршрута с заданными условиями. Попробуйте разрешить пересадки.'
-    : 'No route matches those conditions. Try allowing transfers.', planner);
-  if (!quickest.length) return response(ru ? 'Это одна и та же станция.' : 'Both endpoints are the same station.', planner);
+  if (!quickest) return response(say('noMetroRoute'), planner);
+  if (!quickest.length) return response(say('sameStation'), planner);
 
   const simplest = direct ? quickest : shortestMetroPath(startIds, endIds, { fewest: true });
   const same = quickest.length === simplest.length && quickest.every((edge, i) =>
