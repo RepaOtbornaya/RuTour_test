@@ -49,14 +49,14 @@ export const metroStationChoices = [...stations.values()]
 
 const metroPage = 'https://transport.mos.ru/metro/map';
 const signals = /метро|мцк|subway|\bmetro\b|\bmcc\b/iu;
-const routeWords = /маршрут|проезд|доеха|проеха|добра|еду|пересад|route|how (?:to|do i) get|travel/iu;
+const routeWords = /маршрут|проезд|ехат|добра|еду|пересад|сколько (?:займ|времени|минут)|время в пути|route|how (?:to|do i) get|how long|travel/iu;
 const fewerChanges = /(?:меньше|минимум) пересад|fewest transfers|fewer transfers/iu;
 const noChanges = /без пересад|direct (?:train|route)|no transfers/iu;
 
 function parseEndpoints(question) {
   const sanitized = question
-    .replace(/(?:[,;]\s*|\s+и\s+)(?:(?:покажи|подскажи|напиши|скажи)\s+)?(?:где пересесть|где пересад|на карте|где делать пересадки)\S*\s*[?!.]*$/iu, '')
-    .replace(/(?:,?\s+(?:(?:на|по)\s+(?:метро|мцк)|без пересадок|с минимумом пересадок|минимум пересадок|меньше пересадок|by metro|on the metro|no transfers|fewest transfers))+\s*[?!.]*$/iu, '');
+    .replace(/(?:[,;]\s*|\s+и\s+)(?:(?:покажи|подскажи|напиши|скажи)\s+)?(?:где пересесть|где пересад|на карте|где делать пересадки|сколько (?:займ[её]т|длится) пересадка)\S*\s*[?!.]*$/iu, '')
+    .replace(/(?:,?\s+(?:(?:на|по)\s+(?:метро|мцк)|по времени|без пересадок|с минимумом пересадок|минимум пересадок|меньше пересадок|by metro|on the metro|no transfers|fewest transfers))+\s*[?!.]*$/iu, '');
   return sanitized.match(/(?:^|\s)(?:от|из|с|from)\s+(.+?)\s+(?:до|в|на|to)\s+(.+)$/iu)?.slice(1) ??
     sanitized.match(/(?:между|between)\s+(.+?)\s+(?:и|and)\s+(.+)$/iu)?.slice(1) ??
     sanitized.replace(/^(?:(?:постройте?\s+|построй\s+)?(?:маршрут(?: на метро| метро)?|metro route)\s*[:\s]*)/iu, '')
@@ -136,6 +136,39 @@ function routeSteps(path) {
   return steps;
 }
 
+function estimatedWait(lineId) {
+  return lineId === '14' || lineId === '4' || lineId === '4А' ? 3 : 2;
+}
+
+function addMetroTimes(steps) {
+  let trainMinutes = 0;
+  let transferMinutes = 0;
+  const firstWaitMinutes = steps[0].kind === 'ride' ? estimatedWait(steps[0].line.id) : 0;
+  steps.forEach((step, index) => {
+    if (step.kind === 'ride') {
+      const points = step.stationIds.map(id => stations.get(id));
+      const distance = points.slice(1).reduce((sum, station, i) => sum + railDistance(points[i], station), 0);
+      const isMcc = step.line.id === '14';
+      // Station coordinates show straight-line distances. The fixed allowance
+      // per stop accounts for stopping and starting on each segment.
+      step.minutes = Math.max(1, Math.round(distance * (isMcc ? 1.22 : 1.05) +
+        (points.length - 1) * (isMcc ? 0.75 : 0.65)));
+      trainMinutes += step.minutes;
+      return;
+    }
+
+    const [from, to] = step.stationIds.map(id => stations.get(id));
+    const distance = railDistance(from, to);
+    step.walkMinutes = step.mode === 'branch' ? 1 : Math.round(step.mode === 'mcc'
+      ? 2.5 + distance * 14 : 2 + distance * 8);
+    const next = steps[index + 1];
+    step.waitMinutes = next?.kind === 'ride' ? estimatedWait(next.line.id) : 0;
+    step.minutes = step.walkMinutes + step.waitMinutes;
+    transferMinutes += step.minutes;
+  });
+  return { trainMinutes, transferMinutes, firstWaitMinutes, totalMinutes: trainMinutes + transferMinutes + firstWaitMinutes };
+}
+
 function routeMap(path, steps) {
   const ids = unique(path.flatMap(edge => [edge.from, edge.to]));
   const width = 560;
@@ -210,12 +243,14 @@ export function answerMetroRoute(input, question) {
   if (!path.length) return response(ru ? 'Это одна и та же станция.' : 'Both endpoints are the same station.', planner);
 
   const steps = routeSteps(path);
+  const time = addMetroTimes(steps);
   const from = stations.get(path[0].from);
   const to = stations.get(path.at(-1).to);
   return response(`${from.name} → ${to.name}`, {
     metroRoute: {
       steps: steps.map(({stationIds, ...step}) => step),
       map: routeMap(path, steps), from: from.name, to: to.name,
+      time,
       stops: path.filter(edge => edge.mode === 'ride').length,
       transfers: steps.filter(step => step.kind === 'transfer').length,
     },

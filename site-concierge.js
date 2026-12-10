@@ -224,6 +224,9 @@ function metroPlural(count, singular, few, many) {
 function metroNumber(count, ruForms, enForms) {
  return count+' '+jt(metroPlural(count,...ruForms),count===1?enForms[0]:enForms[1],enForms[1]);
 }
+function metroMinutes(minutes) {
+ return jt(`${minutes} мин`,`${minutes} min`,`${minutes} 分钟`);
+}
 function metroRouteMap(route) {
  const {map}=route;
  const label=`${jt('Карта маршрута','Route map','路线图')} ${route.from} → ${route.to}`;
@@ -248,10 +251,17 @@ function metroRouteMap(route) {
 function conciergeMetroRouteMarkup(route) {
  const counts=metroNumber(route.stops,['остановка','остановки','остановок'],['stop','stops']);
  const transfers=metroNumber(route.transfers,['пересадка','пересадки','пересадок'],['transfer','transfers']);
+ const time=route.time;
+ const breakdown=time?[
+  time.trainMinutes?`${jt('В поездах','On trains','乘车')} ${metroMinutes(time.trainMinutes)}`:'',
+  time.transferMinutes?`${jt('Пересадки','Transfers','换乘')} ${metroMinutes(time.transferMinutes)}`:'',
+  time.firstWaitMinutes?`${jt('Ожидание первого поезда','Initial wait','首班车等待')} ${metroMinutes(time.firstWaitMinutes)}`:'',
+ ].filter(Boolean).join(' · '):'';
  let transfer=0;
  const lineBadge=line=>`<strong style="display:inline-block;background:${esc(line.color)};color:white;border-radius:.3rem;
    padding:.05rem .4rem;min-width:1.55em;text-align:center">${esc(line.id)}</strong> ${esc(line.name)}`;
- return `<p class="note">${counts} · ${transfers}</p>${metroRouteMap(route)}
+ return `<p>${time?`<strong>${jt('Примерно','About','约')} ${metroMinutes(time.totalMinutes)}</strong> · `:''}${counts} · ${transfers}</p>
+  ${breakdown?`<p class="note">${breakdown}</p>`:''}${metroRouteMap(route)}
   <ol style="padding-left:1.45rem">${route.steps.map(step=>{
    if(step.kind==='transfer'){
     transfer++;
@@ -259,17 +269,22 @@ function conciergeMetroRouteMarkup(route) {
      ? jt(`На станции «${step.from}» пересядьте на поезд другого направления.`,`At ${step.from}, change to the other branch service.`)
      : jt(`Со станции «${step.from}» (линия ${step.fromLine}) перейдите на «${step.to}».`,
        `Walk from ${step.from} (line ${step.fromLine}) to ${step.to}.`);
-    return `<li style="margin-bottom:.75rem"><strong>${jt('Пересадка','Transfer','换乘')} ${transfer}</strong><br>
-      ${esc(change)}<br>${lineBadge(step.line)}</li>`;
+    const timing=Number.isFinite(step.minutes)?` · ≈ ${metroMinutes(step.minutes)}`:'';
+    const wait=step.waitMinutes?`<p class="note">${jt('Переход','Walk','步行')} ${metroMinutes(step.walkMinutes)} ·
+     ${jt('Ожидание поезда','Train wait','候车')} ${metroMinutes(step.waitMinutes)}</p>`:'';
+    return `<li style="margin-bottom:.75rem"><strong>${jt('Пересадка','Transfer','换乘')} ${transfer}${timing}</strong><br>
+      ${esc(change)}<br>${lineBadge(step.line)}${wait}</li>`;
    }
    const stations=step.names.length-1;
    const details=stations>1?`<details><summary>${jt('Станции по пути','Stations along the way','沿途车站')}</summary>
     <p>${esc(step.names.join(' → '))}</p></details>`:'';
    return `<li style="margin-bottom:.75rem">${lineBadge(step.line)}<br>
-     ${esc(step.from)} → ${esc(step.to)} · ${metroNumber(stations,['остановка','остановки','остановок'],['stop','stops'])}.
+     ${esc(step.from)} → ${esc(step.to)} · ${metroNumber(stations,['остановка','остановки','остановок'],['stop','stops'])}${Number.isFinite(step.minutes)?` · ≈ ${metroMinutes(step.minutes)}`:''}.
      ${stations>1?esc(jt(`Следующая станция после посадки — «${step.names[1]}».`,`The next stop is ${step.names[1]}.`)):''}
      ${details}</li>`;
   }).join('')}</ol>
+  ${time?`<p class="note">${jt('Время от платформы до платформы. Оценка зависит от интервалов поездов и темпа ходьбы.',
+   'Platform-to-platform estimate. Train frequency and walking pace affect the time.','时间按站台到站台估算，取决于发车间隔和步行速度。')}</p>`:''}
   <p class="note">${jt('Актуальные изменения движения проверяйте на портале «Московский транспорт».',
    'Check Moscow Transport for temporary service changes.','临时运行调整请查询莫斯科交通门户。')}
    ${ext('https://ru.wikipedia.org/wiki/Список_станций_Московского_метрополитена?oldid=156057508',jt('Данные о станциях','Station data','车站数据'))} ·
