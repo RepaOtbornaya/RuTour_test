@@ -5,9 +5,9 @@ const conciergePageLabels = {
  cash:'cash', guide:'guide', alerts:'alerts', contacts:'contacts',
 };
 function conciergeIntro() {
- return jt('Спросите об афише, маршрутах или разделах сайта.',
-   'Ask about events, walks or where to find something on RuTour.',
-   '可以询问活动、步行路线或网站功能。');
+ return jt('Спросите о Москве, Подмосковье, афише или контактах посольства.',
+   'Ask about Moscow, the Moscow region, events or embassy contacts.',
+   '可以询问莫斯科、莫斯科州、活动或使馆联系方式。');
 }
 function openConciergeEvents() {
  eventFilter='allEvents';
@@ -22,8 +22,37 @@ function openConcierge(question) { go('assistant'); if(question) answerConcierge
 function conciergePrompt() {
  return jt('Чем помочь?', 'How can I help?', '需要什么帮助？', 'كيف أساعدك؟', 'मैं आपकी क्या मदद करूँ?', 'Comment vous aider ?', 'Nasıl yardımcı olabilirim?');
 }
+const conciergeInterestsKey='rutour-concierge-interests';
+const conciergeTopics=['walk','nature','museum','family','history'];
+let conciergeInterests={};
+try {
+ const saved=JSON.parse(localStorage.getItem(conciergeInterestsKey)||'{}');
+ conciergeTopics.forEach(topic=>{
+  if(Number.isFinite(saved?.[topic]))conciergeInterests[topic]=Math.min(5,Math.max(-5,saved[topic]));
+ });
+} catch {
+ // The assistant remains usable with browser storage disabled.
+}
+function saveConciergeInterests() {
+ try { localStorage.setItem(conciergeInterestsKey,JSON.stringify(conciergeInterests)); } catch {}
+}
+function learnConciergeInterest(topic,weight) {
+ if(!conciergeTopics.includes(topic))return;
+ conciergeInterests[topic]=Math.min(5,Math.max(-5,(conciergeInterests[topic]||0)+weight));
+ saveConciergeInterests();
+}
+function conciergePreferredTopics() {
+ return Object.keys(conciergeInterests).filter(topic=>conciergeInterests[topic]!==0)
+  .sort((a,b)=>conciergeInterests[b]-conciergeInterests[a])
+  .map(topic=>conciergeInterests[topic]<0?'-'+topic:topic);
+}
+function conciergeQuickQuestion(id) {
+ return id==='metro'
+  ? jt('Покажи схему метро Москвы','Show the Moscow metro map','显示莫斯科地铁图')
+  : jt('Куда съездить в Подмосковье на день?','Where can I go on a day trip in the Moscow region?','莫斯科州有哪些适合一日游的地方？');
+}
 function conciergePage() {
- return `<div class="wrap journey-workspace"><div class="concierge-layout"><aside class="concierge-intro"><p class="kicker">RUTOUR ASSISTANT</p><h2>${t('concierge')}</h2><p>${conciergeIntro()}</p><div class="question-chips vertical">${['eventToday','prepare','arrival','centerWalk','boatTrip'].map(k=>`<button data-ask="${k}">${t(k)}</button>`).join('')}</div><div class="dialoglinks"><button class="plain" id="resetConcierge">${t('routeReset')}</button></div></aside><section class="concierge-conversation"><div id="conciergeMessages" class="conversation" role="log" aria-live="polite" aria-relevant="additions">${conciergeConversation()}</div><form id="assistantForm" class="ask-form"><label class="sr-only" for="assistantQuestion">${conciergePrompt()}</label><input id="assistantQuestion" maxlength="600" placeholder="${conciergePrompt()}" required autocomplete="off"><button class="btn" type="submit" ${conciergeRequest?"disabled":""}>${jt('Отправить','Send','发送','إرسال','भेजें','Envoyer','Gönder')}</button></form></section></div><section id="conciergeRoute">${conciergeRouteMarkup()}</section></div>`;
+ return `<div class="wrap journey-workspace"><div class="concierge-layout"><aside class="concierge-intro"><p class="kicker">RUTOUR ASSISTANT</p><h2>${t('concierge')}</h2><p>${conciergeIntro()}</p><div class="question-chips vertical">${['eventToday','prepare','centerWalk','boatTrip'].map(k=>`<button data-ask="${k}">${t(k)}</button>`).join('')}<button data-concierge-ask="region">${jt('Поездка в Подмосковье','Moscow region day trip','莫斯科州一日游')}</button><button data-concierge-ask="metro">${jt('Схема метро','Metro map','地铁图')}</button></div><div class="dialoglinks"><button class="plain" id="resetConcierge">${t('routeReset')}</button><button class="plain" id="resetConciergeInterests" ${Object.keys(conciergeInterests).length?'':'hidden'}>${jt('Сбросить предпочтения','Clear preferences','清除偏好')}</button></div></aside><section class="concierge-conversation"><div id="conciergeMessages" class="conversation" role="log" aria-live="polite" aria-relevant="additions">${conciergeConversation()}</div><form id="assistantForm" class="ask-form"><label class="sr-only" for="assistantQuestion">${conciergePrompt()}</label><input id="assistantQuestion" maxlength="600" placeholder="${conciergePrompt()}" required autocomplete="off"><button class="btn" type="submit" ${conciergeRequest?"disabled":""}>${jt('Отправить','Send','发送','إرسال','भेजें','Envoyer','Gönder')}</button></form></section></div><section id="conciergeRoute">${conciergeRouteMarkup()}</section></div>`;
 }
 function conciergeConversation() {
  return conciergeMessages.length ? conciergeMessages.map(m=>`<div class="chat-message ${m.role}"><span class="tiny">${m.role==='user'?jt('Вы','You','您','أنت','आप','Vous','Siz'):'RUtour'}</span>${m.role==='user'?`<p>${esc(m.text)}</p>`:`${m.fallback?`<p class="note">${jt('ИИ сейчас недоступен. Ответ из каталога RuTour.','AI is currently unavailable. Answer from the RuTour catalogue.','AI 暂不可用。以下是 RuTour 目录中的信息。')}</p>`:''}${conciergeResponseMarkup(m)}`}</div>`).join('') : `<div class="chat-welcome"><span class="assistant-mark" aria-hidden="true">✦</span><h2>${conciergePrompt()}</h2><p>${jt('Составим прогулку, найдём событие или разберёмся с поездкой. Выберите пример или напишите свой запрос.','Plan a walk, find an event or prepare for your trip. Choose an example or type your request.','规划散步、查找活动或准备旅程。请选择示例，或输入您的需求。')}</p></div>`;
@@ -65,14 +94,14 @@ async function answerConcierge(question) {
  const controller=new AbortController();
  conciergeRequest=controller;
  const history=conciergeMessages.slice(-6).filter(message=>message.text).map(message=>({
-  role:message.role,text:message.text,eventIds:message.eventIds,
+  role:message.role,text:(message.aiText||message.text).slice(0,800),eventIds:message.eventIds,context:message.context,
  }));
  conciergeMessages.push({role:'user',text:question},{role:'assistant',kind:'pending'});
  refreshConcierge();
  const timer=setTimeout(()=>controller.abort(),60000);
  const options={
   method:'POST',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({question,language:lang,history,routeIds:conciergeRoute}),signal:controller.signal,
+  body:JSON.stringify({question,language:lang,history,routeIds:conciergeRoute,interests:conciergePreferredTopics()}),signal:controller.signal,
  };
  try {
    const result=await fetch('/api/concierge',options);
@@ -80,8 +109,8 @@ async function answerConcierge(question) {
    const data=await result.json();
    if(conciergeRequest!==controller)return;
    if(typeof data.answer!=='string'||!Array.isArray(data.placeIds))throw new Error('Invalid answer');
-   const places=data.placeIds.map(cataloguePlace).filter(place=>place?.region==='moscow');
-   const intent=conciergeIntent(question);
+   const places=data.placeIds.map(cataloguePlace).filter(Boolean);
+   const intent=data.fallback?conciergeIntent(question):'';
    if(data.fallback&&(['directions','add','remove','short','replace'].includes(intent)||
       (!data.mayExplain&&['boat','winter','center','museum','parks'].includes(intent)))){
     conciergeMessages.splice(-2);
@@ -91,7 +120,13 @@ async function answerConcierge(question) {
    const pageIds=(Array.isArray(data.pageIds)?data.pageIds:[]).filter(id=>Object.prototype.hasOwnProperty.call(conciergePageLabels,id));
    const eventIds=(Array.isArray(data.eventIds)?data.eventIds:[]).filter(id=>NEWS.some(event=>event.id===id&&event.verified));
    if(data.itinerary&&placeIds.length>=2)conciergeRoute=placeIds;
-   const message={role:'assistant',kind:'generated',text:data.answer,placeIds,pageIds,eventIds,links:Array.isArray(data.links)?data.links:[]};
+   const message={role:'assistant',kind:'generated',text:data.answer,placeIds,pageIds,eventIds,
+    links:Array.isArray(data.links)?data.links:[],groups:Array.isArray(data.groups)?data.groups:[],
+    attachment:data.attachment,context:data.context,interest:data.interest,
+   };
+   learnConciergeInterest(message.interest,1);
+   const clear=$('#resetConciergeInterests');
+   if(clear)clear.hidden=!Object.keys(conciergeInterests).length;
    conciergeMessages[conciergeMessages.length-1]=message;
    conciergeMessages=conciergeMessages.slice(-20);
    if(data.mayExplain)message.aiPending=true;
@@ -101,7 +136,7 @@ async function answerConcierge(question) {
      const reply=await fetch('/api/concierge/explain',options);
      if(reply.ok){
       const extra=await reply.json();
-      if(typeof extra.answer==='string')message.aiText=extra.answer;
+      if(typeof extra.answer==='string'&&extra.answer.trim()!==message.text.trim())message.aiText=extra.answer;
      }
     } catch {
      // Keep the catalogue reply if server generation fails.
@@ -152,16 +187,46 @@ function answerFromCatalogue(question, {fallback=false} = {}) {
 function conciergeEventLinks(events) {
  return `<div class="assistant-event-links">${events.map(event=>`<button data-event-page="${event.id}">${esc(loc(event.title))}<small>${esc(eventPeriod(event))}</small></button>`).join('')}</div><p class="note">${t('eventScheduleNote')}</p>`;
 }
+function conciergeContactsMarkup(groups) {
+ return groups.map(group=>`<section class="embassy-card"><h4>${esc(group.title)}</h4><dl>
+  ${group.rows.map(row=>{
+   const links=Array.isArray(row.links)?row.links.filter(link=>/^(tel:|mailto:)/u.test(link.url)):[];
+   const value=links.length?links.map(link=>`<a href="${esc(safeHref(link.url))}">${esc(link.text)}</a>`).join('<br>'):esc(row.value);
+   return `<div class="contactrow"><dt>${esc(translateLabel(row.label))}</dt><dd style="margin:0;overflow-wrap:anywhere">${value}</dd></div>`;
+  }).join('')}
+ </dl></section>`).join('');
+}
+function conciergeMetroMarkup() {
+ const src='/metro-moscow.svg?v=20260905';
+ return `<figure style="margin:0 0 1rem">
+  <a href="${src}" target="_blank" rel="noopener noreferrer"><img src="${src}" width="1320" height="1900" loading="lazy"
+    alt="${jt('Схема линий метро Москвы, МЦК и МЦД','Moscow Metro, Central Circle and Central Diameters map','莫斯科地铁线路图')}"
+    style="display:block;width:min(100%,36rem);height:auto;background:white;border-radius:.5rem"></a>
+  <figcaption class="note">${ext('https://commons.wikimedia.org/wiki/File:Moscow_metro_map_sb.svg','Sameboat, IKhitron')} ·
+    ${ext('https://creativecommons.org/licenses/by-sa/4.0/','CC BY-SA 4.0')}</figcaption></figure>`;
+}
+function conciergeFeedbackMarkup(message) {
+ if(!conciergeTopics.includes(message.interest))return '';
+ const index=conciergeMessages.indexOf(message);
+ return `<div class="dialoglinks">
+  <button class="plain" type="button" data-concierge-feedback="${index}" data-choice="1" aria-pressed="${message.vote===1}">
+    ${jt('Полезно','Helpful','有帮助')}</button>
+  <button class="plain" type="button" data-concierge-feedback="${index}" data-choice="-1" aria-pressed="${message.vote===-1}">
+    ${jt('Не помогло','Not helpful','没有帮助')}</button></div>`;
+}
 function conciergeResponseMarkup(m) {
  const pageAction=k=>`<button class="btn secondary" data-page="${k}">${t(conciergePageLabels[k]??k)}</button>`;
  if(m.kind==='pending')return `<p role="status">${jt('Готовлю ответ…','Preparing an answer…','正在准备回复…')}</p>`;
  if(m.kind==='generated'){
   const events=m.eventIds.map(id=>NEWS.find(event=>event.id===id)).filter(Boolean);
-  return `<p style="white-space:pre-line">${m.aiText?`<strong>${jt('Ответ ИИ','AI answer','AI 回答')}</strong><br>`:''}${esc(m.aiText||m.text)}</p>
-    ${m.aiText&&m.aiText!==m.text&&m.eventIds.length?`<p>${esc(m.text)}</p>`:''}
-    ${m.aiPending?`<p class="note" role="status" data-concierge-ai-pending>${jt('ИИ дополняет ответ…','AI is adding to the answer…','AI 正在补充回答…')}</p>`:''}
+  return `<p style="white-space:pre-line">${esc(m.text)}</p>
+    ${m.aiText?`<p><strong>${jt('Совет помощника','Assistant’s suggestion','助手建议')}</strong><br>${esc(m.aiText)}</p>`:''}
+    ${m.aiPending?`<p class="note" role="status">${jt('ИИ дополняет ответ…','AI is adding to the answer…','AI 正在补充回答…')}</p>`:''}
+    ${conciergeContactsMarkup(m.groups)}
+    ${m.attachment==='metro'?conciergeMetroMarkup():''}
     ${events.length?conciergeEventLinks(events):''}
-    <div class="dialoglinks">${m.pageIds.map(pageAction).join('')}${m.links.filter(link=>link.url==='https://flotilla-radisson.ru/').map(link=>ext(link.url,esc(link.label),'btn secondary')).join('')}${m.placeIds.map(id=>`<button class="btn secondary" data-place="${esc(id)}">${esc(shortPlaceName(cataloguePlace(id)))}</button>`).join('')}</div>`;
+    <div class="dialoglinks">${m.pageIds.map(pageAction).join('')}${m.links.filter(link=>safeHref(link.url)!=='#'&&/^https:\/\//u.test(link.url)).map(link=>ext(link.url,link.label,'btn secondary')).join('')}${m.placeIds.map(id=>`<button class="btn secondary" data-place="${esc(id)}">${esc(shortPlaceName(cataloguePlace(id)))}</button>`).join('')}</div>
+    ${conciergeFeedbackMarkup(m)}`;
  }
  const messages={route:jt('Предлагаю такую прогулку. Посмотрите места ниже, уберите лишнее или напишите «сделай короче», «добавь Зарядье», «поменяй маршрут».','Here is a suggested walk. Explore the stops below, remove any, or type “make it shorter”, “add Zaryadye”, or “change route”.','建议以下路线。您可以查看景点、删除站点，或输入“缩短路线”“添加扎里亚季耶公园”“更换路线”。'),updated:jt('Обновил вашу прогулку. Порядок мест можно поменять кнопками ниже.','Your walk is updated. Reorder the stops using the controls below.','路线已更新，可使用下方按钮调整顺序。'),minimum:jt('В прогулке уже два места или меньше. Уберите точку кнопкой или добавьте другое место.','There are already two stops or fewer. Remove a stop below or add another place.','路线已经不超过两个站点。可在下方删除或添加其他景点。'),choose:jt('Укажите название места из каталога или выберите его ниже.','Name a catalogue place, or choose one below.','请输入目录中的景点名称，或在下方选择。'),region:jt('Для выбранной территории в этой подборке нет мест. Измените территорию в верхнем меню или откройте каталог маршрутов.','No stops from this selection match your chosen area. Change the area above or open the route catalogue.','此推荐在所选地区没有站点，请更改地区或打开路线目录。'),unknown:jt('Могу подобрать прогулку, события, гостиницы, рестораны или информацию о въезде. Попробуйте один из примеров либо назовите место.','I can help with walks, events, hotels, restaurants and entry information. Try an example or name a place.','可推荐路线、活动、酒店、餐厅及入境信息。请选择示例或输入景点名称。')};
  if(['route','updated','minimum','region','choose','unknown'].includes(m.kind))return `<p>${esc(messages[m.kind])}</p>${['choose','region'].includes(m.kind)?pageAction('routes'):''}`;
@@ -191,12 +256,33 @@ function updateConciergeForm() {
 }
 function refreshConcierge() {if(page!=='assistant')return;updateConciergeForm();$('#conciergeMessages').innerHTML=conciergeConversation();$('#conciergeRoute').innerHTML=conciergeRouteMarkup();bindConciergeActions();bindJourneyLinks();const log=$('#conciergeMessages');log.scrollTop=log.scrollHeight;}
 function bindConciergeActions() {
+ document.querySelectorAll('[data-concierge-feedback]').forEach(button=>button.onclick=()=>{
+  const message=conciergeMessages[Number(button.dataset.conciergeFeedback)];
+  if(!message||!conciergeTopics.includes(message.interest))return;
+  const vote=Number(button.dataset.choice);
+  const old=message.vote||0;
+  message.vote=old===vote?0:vote;
+  learnConciergeInterest(message.interest,2*(message.vote-old));
+  button.parentElement.querySelectorAll('[data-concierge-feedback]').forEach(option=>{
+   option.setAttribute('aria-pressed',String(Number(option.dataset.choice)===message.vote));
+  });
+ });
  document.querySelectorAll('.concierge-conversation [data-page]').forEach(b=>b.onclick=()=>b.dataset.page==='events'?openConciergeEvents():go(b.dataset.page));
  document.querySelectorAll('[data-stop-remove]').forEach(b=>b.onclick=()=>{conciergeRoute=conciergeRoute.filter(id=>id!==b.dataset.stopRemove);refreshConcierge();});
  document.querySelectorAll('[data-stop-shift]').forEach(b=>b.onclick=()=>{const i=+b.dataset.stopShift,j=i+(+b.dataset.offset);if(j<0||j>=conciergeRoute.length)return;[conciergeRoute[i],conciergeRoute[j]]=[conciergeRoute[j],conciergeRoute[i]];refreshConcierge();});
  $('#editConciergeWalk').onclick=()=>{walkSelection=conciergeRoute.filter(id=>stops.some(p=>p.id===id));walkBuilderOpen=true;go('routes');};
 }
 function bindConcierge() {
+ document.querySelectorAll('[data-concierge-ask]').forEach(button=>{
+  button.onclick=()=>answerConcierge(conciergeQuickQuestion(button.dataset.conciergeAsk));
+ });
+ $('#resetConciergeInterests').onclick=event=>{
+  conciergeInterests={};
+  conciergeMessages.forEach(message=>delete message.vote);
+  saveConciergeInterests();
+  event.currentTarget.hidden=true;
+  refreshConcierge();
+ };
  $('#assistantForm').onsubmit=e=>{e.preventDefault();if(conciergeRequest)return;const q=$('#assistantQuestion').value;$('#assistantQuestion').value='';answerConcierge(q);};
  $('#resetConcierge').onclick=()=>{conciergeRequest?.abort();conciergeRequest=null;conciergeMessages=[];conciergeRoute=[];refreshConcierge();};
  bindConciergeActions();

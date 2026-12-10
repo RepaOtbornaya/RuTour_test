@@ -1,20 +1,28 @@
 import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { renderModel, startRenderModel, useRenderModel } from './render-model.mjs';
+import { createConciergeKnowledge, ecuador, metroAsset } from './concierge-knowledge.mjs';
 
 const html = await readFile(new URL('./RUtour.html', import.meta.url), 'utf8');
 const conciergeSource = await readFile(new URL('./site-concierge.js', import.meta.url), 'utf8');
-const siteHtml = html.replace(/\/\/ --- features\/concierge\.js ---[\s\S]*?(?=\/\/ --- boot\.js ---)/,
-  () => conciergeSource + '\n\n');
 const readCatalogue = name => JSON.parse(html.match(new RegExp(`^const ${name} = (\\[.*\\]);$`, 'm'))[1]);
-const catalogue = [...new Map([...readCatalogue('stops'), ...readCatalogue('places')]
-  .filter(place => place.region === 'moscow')
+const embassies = readCatalogue('EMBASSIES').map(item => item.code === ecuador.code ? ecuador : item);
+const diplomacy = JSON.parse(html.match(/^const DIPLOMACY = ({.*});$/m)[1]);
+const siteHtml = html.replace(/^const EMBASSIES = \[.*\];$/m,
+  () => `const EMBASSIES = ${JSON.stringify(embassies).replaceAll('<', '\\u003c')};`)
+  .replace(/\/\/ --- features\/concierge\.js ---[\s\S]*?(?=\/\/ --- boot\.js ---)/, () => conciergeSource + '\n\n');
+const metroSvg = await readFile(new URL('./metro-moscow.svg', import.meta.url));
+const allPlaces = [...new Map([...readCatalogue('stops'), ...readCatalogue('places')]
   .map(place => [place.id, place])).values()];
+const catalogue = allPlaces.filter(place => place.region === 'moscow');
+const answerKnowledge = createConciergeKnowledge(embassies, diplomacy, allPlaces);
 const events = readCatalogue('NEWS').filter(event => event.verified && event.eventStart && event.eventEnd);
 const catalogueEventIds = new Set(events.map(event => event.id));
 const catalogueById = new Map(catalogue.map(place => [place.id, place]));
 const practicalQuestion = /билет|стоим|цена|адрес|расписан|виза|въезд|ticket|price|venue|schedule|visa/iu;
+const replyFollowup = /^(?:а |and |what about)/iu;
 const sections = {
   home: 'Homepage',
   events: 'Moscow events, exhibitions, concerts, festivals',
@@ -142,7 +150,7 @@ function catalogueAnswer(input, question, fallback = false) {
       : 'For a winter walk, start at the VDNKh entrance and warm up at the Museum of Cosmonautics.';
     return itinerary(text, ['gate', 'vdnh', 'cosmos'], festival ? [festival.id] : []);
   }
-  if (/впервые.{0,18}москв|пешеходн.{0,16}маршрут.{0,14}центр|first.{0,16}(?:in )?moscow|walk.{0,20}city cent/iu.test(question)) {
+  if (/впервые (?:еду |поеду |приехал[аи]? )?в москв|пешеходн.{0,16}маршрут.{0,14}центр|first (?:time |trip )?(?:in |to )moscow|walk.{0,20}city cent/iu.test(question)) {
     return itinerary(isRussian
       ? 'Начни в Александровском саду, пройди через Красную площадь и закончи прогулку в Зарядье.'
       : 'Start at Alexander Garden, walk through Red Square, and finish at Zaryadye.', ['alex', 'red', 'zaryadye']);
@@ -234,22 +242,22 @@ async function explainCatalogue(input, question, answer, config) {
     const place = catalogueById.get(id);
     if (place) facts.push(place.name[index] || place.name[1]);
   }
-  const previous = /^(?:а |and |what about)/iu.test(question) && Array.isArray(input.history)
+  const previous = replyFollowup.test(question) && Array.isArray(input.history)
     ? input.history.slice(-6).findLast(turn => turn?.role === 'user' && typeof turn.text === 'string')?.text.slice(0, 90)
     : '';
-  const note = answer && !answer.fallback && !answer.eventIds.length ? answer.answer : '';
-  const reference = [...facts, note].filter(Boolean).join('\n');
+  const note = answer && !answer.fallback && !answer.eventIds.length ? answer.answer.slice(0, 570) : '';
+  const reference = (answer?.source === 'guide' ? [note] : [...facts, note]).filter(Boolean).join('\n');
   const instruction = input.language === 'ru'
     ? (reference
-      ? 'Ответь по-русски одним коротким предложением по справке. Не выдумывай факты.'
+      ? 'Ты помощник туриста. Ответь по-русски одной или двумя короткими фразами на вопрос. Используй только справку. Поясни, что выбрать и почему, если в вопросе просят совет. Без вступления, дат и цен, которых нет в справке.'
       : 'Ты помощник туриста в Москве. Уточни, интересуют ли туриста события на определённую дату или прогулка. Задай только один короткий вопрос.')
     : (reference
-      ? `Reply in ${languageNames.of(input.language)} in one brief sentence using only the reference.`
+      ? `Reply in ${languageNames.of(input.language)} using only the reference. Give one or two short sentences. For recommendations, explain what to choose and why. Do not invent dates, prices or places.`
       : `In ${languageNames.of(input.language)}, ask the tourist one short clarifying question about exploring Moscow or its events.`);
   const prompt = [instruction,
     reference && `${input.language === 'ru' ? 'Справка' : 'Reference'}: ${reference}`,
     previous && `${input.language === 'ru' ? 'До этого' : 'Previous question'}: ${previous}`,
-    `${input.language === 'ru' ? 'Вопрос' : 'Question'}: ${question}`]
+    `${input.language === 'ru' ? 'Вопрос' : 'Question'}: ${question.slice(0, 260)}`]
     .filter(Boolean).join('\n\n');
   const result = await fetch(config.url, {
     method: 'POST',
@@ -257,14 +265,15 @@ async function explainCatalogue(input, question, answer, config) {
     redirect: 'error',
     signal: AbortSignal.timeout(config.bundled ? 26_000 : 14_000),
     body: JSON.stringify({
-      model: config.model, temperature: 0.1, max_tokens: 42, stream: false,
+      model: config.model, temperature: 0.1, max_tokens: reference ? 66 : 38, stream: false,
       messages: [{ role: 'user', content: prompt }],
     }),
   });
   if (!result.ok) throw new Error(`Model request returned HTTP ${result.status}`);
   const content = (await result.json()).choices?.[0]?.message?.content;
   const text = typeof content === 'string'
-    ? content.trim().replace(/^(?:справка|ответ|reference|answer):\s*/iu, '').match(/^[^\n]{12,500}?[.!?](?=\s|$)/u)?.[0] : '';
+    ? content.trim().replace(/^(?:справка|ответ|reference|answer):\s*/iu, '')
+      .match(/[^\n.!?]+[.!?](?=\s|$)/gu)?.slice(0, 2).join(' ').trim() : '';
   if (!text || (!reference && !text.endsWith('?')) || /https?:|[<>]|(?:пожалуйста,? )?предоставьте|please provide/iu.test(text) ||
       (input.language === 'ru' && !/[А-Яа-яЁё]{3}/u.test(text))) return '';
   return text;
@@ -389,6 +398,7 @@ export function createRUtourServer(config) {
   let active = 0;
   let requests = 0;
   let windowStart = Date.now();
+  const cachedReplies = new Map();
   return createServer(async (req, res) => {
     const json = (status, body) => res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }).end(JSON.stringify(body));
     if (!publicOrigin && !/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(req.headers.host ?? '')) {
@@ -398,6 +408,15 @@ export function createRUtourServer(config) {
       return res.writeHead(302, { Location: '/#assistant', 'Cache-Control': 'no-store' }).end();
     }
     if (req.method === 'GET' && req.url === '/healthz') return json(200, { ok: true });
+    if (['GET', 'HEAD'].includes(req.method) && req.url?.split('?')[0] === metroAsset.split('?')[0]) {
+      return res.writeHead(200, {
+        'Content-Type': 'image/svg+xml',
+        'Content-Length': metroSvg.length,
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+        'Cache-Control': 'public, max-age=604800',
+      }).end(req.method === 'GET' ? metroSvg : undefined);
+    }
     if (req.method === 'GET' && ['/', '/RUtour.html'].includes(req.url)) {
       return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(siteHtml);
     }
@@ -421,14 +440,23 @@ export function createRUtourServer(config) {
       try { input = JSON.parse(body); } catch { return json(400, { error: 'Invalid JSON' }); }
       const question = typeof input?.question === 'string' ? input.question.trim() : '';
       if (!question || question.length > 600 || !languages.includes(input.language)) return json(400, { error: 'Invalid question or language' });
-      const direct = catalogueAnswer(input, question);
+      const base = catalogueAnswer(input, question);
+      const knowledge = answerKnowledge(input, question);
+      const keepsCatalogue = base?.itinerary || base?.links?.length || base?.pageIds.some(id => ['events', 'prepare'].includes(id));
+      const direct = keepsCatalogue && knowledge?.context?.kind !== 'embassy' ? base : knowledge ?? base;
       const mayExplain = modelConfigured && !practicalQuestion.test(question) &&
-        !direct?.links?.length && !direct?.pageIds.includes('prepare');
+        !direct?.pageIds.includes('prepare') && !direct?.attachment &&
+        (direct?.source === 'guide' ? Boolean(direct.canExplain) : !direct?.links?.length);
       if (!explanation && direct) return json(200, { ...direct, mayExplain });
       const fallback = () => {
         const answer = catalogueAnswer(input, question, true);
         return answer ? json(200, { ...answer, mayExplain }) : json(503, { error: 'Model unavailable' });
       };
+      const source = explanation && (direct ?? catalogueAnswer(input, question, true));
+      const cacheKey = explanation && mayExplain && source && !source.fallback && !replyFollowup.test(question)
+        ? createHash('sha256').update(JSON.stringify([input.language, question.toLowerCase(), source.answer, source.eventIds, source.placeIds])).digest('hex') : '';
+      const cached = cacheKey && cachedReplies.get(cacheKey);
+      if (cached?.expires > Date.now()) return json(200, { answer: cached.answer });
       const atCapacity = active >= (isLocalModel(config.url) ? 1 : 2) || requests >= 20;
       if (explanation && (!mayExplain || atCapacity)) return json(200, { answer: '' });
       if (!explanation && (!modelConfigured || config.bundled || atCapacity)) return fallback();
@@ -436,7 +464,13 @@ export function createRUtourServer(config) {
       requests++;
       try {
         if (explanation) {
-          return json(200, { answer: await explainCatalogue(input, question, direct ?? catalogueAnswer(input, question, true), config) });
+          const text = await explainCatalogue(input, question, source, config);
+          if (text && cacheKey) {
+            cachedReplies.delete(cacheKey);
+            if (cachedReplies.size >= 100) cachedReplies.delete(cachedReplies.keys().next().value);
+            cachedReplies.set(cacheKey, { answer: text, expires: Date.now() + 15 * 60_000 });
+          }
+          return json(200, { answer: text });
         }
         return json(200, await generateAnswer(input, config));
       } catch {
