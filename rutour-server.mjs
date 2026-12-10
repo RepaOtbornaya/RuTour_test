@@ -9,12 +9,14 @@ import { answerGeneralQuestion, workersAIConfig, workersAIOptions } from './conc
 
 const html = await readFile(new URL('./RUtour.html', import.meta.url), 'utf8');
 const conciergeSource = await readFile(new URL('./site-concierge.js', import.meta.url), 'utf8');
+const bootSource = await readFile(new URL('./site-boot.js', import.meta.url), 'utf8');
 const readCatalogue = name => JSON.parse(html.match(new RegExp(`^const ${name} = (\\[.*\\]);$`, 'm'))[1]);
 const embassies = readCatalogue('EMBASSIES').map(item => item.code === ecuador.code ? ecuador : item);
 const diplomacy = JSON.parse(html.match(/^const DIPLOMACY = ({.*});$/m)[1]);
 const siteHtml = html.replace(/^const EMBASSIES = \[.*\];$/m,
   () => `const EMBASSIES = ${JSON.stringify(embassies).replaceAll('<', '\\u003c')};`)
-  .replace(/\/\/ --- features\/concierge\.js ---[\s\S]*?(?=\/\/ --- boot\.js ---)/, () => conciergeSource + '\n\n');
+  .replace(/\/\/ --- features\/concierge\.js ---[\s\S]*?(?=\/\/ --- boot\.js ---)/, () => conciergeSource + '\n\n')
+  .replace(/\/\/ --- boot\.js ---[\s\S]*?(?=\n\}\)\(\);\n<\/script>)/, () => bootSource + '\n');
 const metroSvg = await readFile(new URL('./metro-moscow.svg', import.meta.url));
 const metroStationsJson = JSON.stringify(metroStationChoices);
 const allPlaces = [...new Map([...readCatalogue('stops'), ...readCatalogue('places')]
