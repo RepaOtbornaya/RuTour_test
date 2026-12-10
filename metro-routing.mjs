@@ -38,6 +38,11 @@ const unique = values => [...new Set(values)];
 const exactNames = new Map();
 const stemmedNames = new Map();
 const alternateNames = new Map();
+const latinLetters = {
+  а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'yo', ж: 'zh', з: 'z', и: 'i', й: 'y',
+  к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f',
+  х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'shch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya',
+};
 function index(map, name, station) {
   if (!name) return;
   if (!map.has(name)) map.set(name, []);
@@ -50,6 +55,10 @@ for (const station of stations.values()) {
     index(alternateNames, key(name), station);
     index(alternateNames, stem(name), station);
   }
+  for (const name of [station.name, ...station.aliases ?? []]) {
+    const latin = name.toLowerCase().replace(/[а-яё]/gu, letter => latinLetters[letter]);
+    index(alternateNames, key(latin), station);
+  }
 }
 
 export const metroStationChoices = [...stations.values()]
@@ -57,23 +66,34 @@ export const metroStationChoices = [...stations.values()]
   .map(station => `${station.name} (${station.line})`);
 
 const metroPage = 'https://transport.mos.ru/metro/map';
-const signals = /метро|мцк|subway|\bm[ée]tro\b|\bmcc\b|地铁|مترو|मेट्रो/iu;
-const routeWords = /маршрут|проезд|ехат|добра|еду|пересад|сколько (?:займ|времени|минут)|время в пути|route|how (?:to|do i) get|how long|travel|路线|换乘|مسار|طريقة الوصول|मार्ग|रास्ता|itinéraire|trajet|rota|aktarma/iu;
+const signals = /метро|мцк|subway|\bm[ée]tro(?:yla|suyla|su)?\b|\bmcc\b|地[铁鐵]|مترو|मेट्रो/iu;
+const routeWords = /маршрут|проезд|ехат|добра|еду|пересад|сколько (?:займ|времени|минут)|время в пути|route|how (?:to|do i|can i) get|how long|travel|路线|换乘|怎么(?:坐|乘|去|走)|如何(?:坐|乘|去|到)|مسار|طريقة الوصول|كيف (?:[أا]ذهب|[أا]صل|[أا]نتقل|يمكنني الوصول)|मार्ग|रास्ता|कैसे (?:जा|पहुँच|पहुंच)|itinéraire|trajet|comment (?:aller|se rendre|rejoindre)|rota|aktarma|nasıl (?:gid|ulaş|var)/iu;
+const mapWords = /схем|карт|\bmap\b|\bdiagram\b|线路图|地图|خريطة|नक्श|\bplan\b|\bcarte\b|harita/iu;
+const routePairs = /(?:(?:^|\s)(?:от|из|from|de|من)\s|从|→|->|\s[—–-]\s|\sसे\s|[’'](?:dan|den|tan|ten)\b|\b(?:istasyonundan|durağından)\b)/iu;
+const questionEnd = /[\s?!.。,！？，؟،।]+$/u;
 const fewerChanges = /(?:меньше|минимум(?:ом)?|минимальн\p{L}*(?: числ\p{L}*| количеств\p{L}*)?) пересад|fewest transfers|fewer transfers/iu;
 const fastest = /быстр\p{L}*|fastest/iu;
 const noChanges = /без пересад|direct (?:train|route)|no transfers/iu;
 
-function parseEndpoints(question) {
-  const sanitized = question
+function parseEndpoints(question, quotedRoute) {
+  if (quotedRoute && routePairs.test(question)) {
+    const quotes = [...question.matchAll(/«([^»]+)»|“([^”]+)”|"([^"]+)"|「([^」]+)」|『([^』]+)』/gu)];
+    if (quotes.length === 2) return quotes.map(match => match.slice(1).find(Boolean).trim());
+  }
+  const sanitized = question.replace(questionEnd, '')
     .replace(/(?:[,;]\s*|\s+и\s+)(?:(?:покажи|сравни|найди|дай)\s+)?(?:сам\p{L}* быстр\p{L}*|вариант\p{L}* с минимумом пересад|с минимумом пересад|the fastest|the fewest transfers).*$/iu,
       clause => /\s(?:от|из|from)\s|\sс\s.+\sдо\s/iu.test(clause) ? clause : '')
     .replace(/(?:[,;]\s*|\s+и\s+)(?:(?:покажи|подскажи|напиши|скажи)\s+)?(?:где пересесть|где пересад|на карте|где делать пересадки|сколько (?:займ[её]т|длится) пересадка)\S*\s*[?!.]*$/iu, '')
-    .replace(/(?:,?\s+(?:(?:на|по)\s+(?:метро|мцк)|по времени|без пересадок|с минимумом пересадок|минимум пересадок|меньше пересадок|by metro|on the metro|no transfers|fewest transfers))+\s*[?!.]*$/iu, '');
+    .replace(/(?:,?\s+(?:(?:на|по)\s+(?:метро|мцк)|по времени|без пересадок|с минимумом пересадок|минимум пересадок|меньше пересадок|by (?:metro|subway)|on the metro|en métro|بالمترو|no transfers|fewest transfers))+$/iu, '');
+  const chinese = sanitized.replace(/[，,\s]*(?:该)?(?:怎么(?:坐|乘)(?:地[铁鐵])?|如何(?:乘坐|乘|坐)(?:地[铁鐵])?|怎么(?:去|走)|怎么去坐地[铁鐵])$/u, '');
+  const hindi = sanitized.replace(/^मैं\s+/u, '').replace(/^(?:मेट्रो से|मेट्रो में|मेट्रो मार्ग)\s+/u, '');
   return sanitized.match(/(?:^|\s)(?:от|из|from)\s+(.+?)\s+(?:до|в|на|to)\s+(.+)$/iu)?.slice(1) ??
     sanitized.match(/(?:^|\s)de\s+(.+?)\s+à\s+(.+)$/iu)?.slice(1) ??
-    sanitized.match(/从\s*(.+?)\s*到\s*(.+?)[。！？?]?$/u)?.slice(1) ??
-    sanitized.match(/(?:^|\s)من\s+(.+?)\s+إلى\s+(.+)$/u)?.slice(1) ??
-    sanitized.match(/(?:^|\s)(.+?)\s+से\s+(.+?)\s+तक[।?]?$/u)?.slice(1) ??
+    chinese.match(/从\s*(.+?)\s*到\s*(.+)$/u)?.slice(1) ??
+    sanitized.match(/(?:^|\s)من\s+(.+?)\s+(?:إلى|الى)\s+(.+)$/u)?.slice(1) ??
+    hindi.match(/^(.+?)\s+से\s+(.+?)\s+तक(?:\s+(?:मेट्रो से\s+)?कैसे\s+.+)?$/u)?.slice(1) ??
+    sanitized.replace(/^(?:metroyla|metro ile)\s+/iu, '')
+      .match(/^(.+?)(?:\s+(?:istasyonundan|durağından)|[’'](?:dan|den|tan|ten))\s+(.+?)(?:\s+(?:istasyonuna|durağına)|[’'](?:ya|ye|a|e))(?=\s|$)/iu)?.slice(1) ??
     sanitized.match(/(?:^|\s)с\s+(?!(?:минимумом|минимальн\p{L}*)\s)(.+?)\s+(?:до|в|на)\s+(.+)$/iu)?.slice(1) ??
     sanitized.match(/(?:между|between)\s+(.+?)\s+(?:и|and)\s+(.+)$/iu)?.slice(1) ??
     sanitized.replace(/^(?:(?:постройте?\s+|построй\s+)?(?:маршрут(?: на метро| метро)?|metro route|itinéraire en métro|metro rotası|地铁路线|مسار المترو|मेट्रो मार्ग)\s*[:：\s]*)/iu, '')
@@ -81,7 +101,7 @@ function parseEndpoints(question) {
 }
 
 function resolveStation(input) {
-  const clean = input.trim().replace(/[?!.,]+$/u, '').trim().replace(/^[«"“„]+|[»"”]+$/gu, '').trim();
+  const clean = input.trim().replace(questionEnd, '').replace(/^[«"“„「『]+|[»"”」』]+$/gu, '').trim();
   const line = clean.match(/\(\s*(?:линия\s+)?(\d{1,2}[AА]?)\s*\)\s*$/iu)?.[1]?.toUpperCase().replace('A', 'А');
   const name = key(clean.replace(/\s*\([^()]*\)\s*$/u, '').replace(/^(?:(?:станци[яию]|ст\.?|station|метро|мцк)\s+)+/iu, ''));
   if (!name) return [];
@@ -246,9 +266,10 @@ function describeMetroPath(path, goal) {
 export function answerMetroRoute(input, question) {
   const say = (key, values) => conciergeText(input.language, key, values);
   const explicit = signals.test(question);
-  const pair = parseEndpoints(question);
-  const isRouteQuestion = routeWords.test(question) || (pair && /→|->|\s[—–-]\s/u.test(question));
-  if (!pair && !(explicit && isRouteQuestion)) return null;
+  const routeRequest = routeWords.test(question);
+  const pair = parseEndpoints(question, explicit && routeRequest);
+  const isRouteQuestion = routeRequest || (pair && /→|->|\s[—–-]\s/u.test(question));
+  if (!pair && (!explicit || !isRouteQuestion || mapWords.test(question))) return null;
   if (pair?.some(name => /^(?:метро|metro|the nearest metro)[?!.\s]*$/iu.test(name))) return null;
   const start = pair ? resolveStation(pair[0]) : [];
   const end = pair ? resolveStation(pair[1]) : [];

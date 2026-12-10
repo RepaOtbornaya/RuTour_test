@@ -43,14 +43,16 @@ const sections = {
   alerts: 'Safety',
   contacts: 'Contacts and embassies',
 };
-const eventTerms = /афиш|мероприят|событ|выстав|концерт|фестивал|event|exhibit|concert|festival|活动|展览|音乐会|节庆|فعالي|معرض|حفلة|مهرجان|कार्यक्रम|प्रदर्श|संगीत|exposition|événement|agenda|etkinlik|sergi|konser/iu;
+const eventTerms = /афиш|мероприят|событ|\bevents?\b|活动|活動|فعالي|أنشطة|कार्यक्रम|[ée]v[ée]nement|agenda|etkinlik/iu;
 const navigationTerms = /где на сайте|где найти.{0,30}раздел|какой раздел|документ|гражданств|виз[аыуе]|аэропорт|сим-карт|which section|where on (?:the|your) site|visa|citizenship|airport|签证|机场|تأشيرة|مطار|वीज़ा|aéroport|vize/iu;
 const entryTerms = /документ.{0,32}(?:поездк|въезд|росси)|подготов.{0,20}поездк|гражданств|виз[аыуе]|правила въезда|entry requirements|travel documents|\bvisa\b|citizenship|签证|入境|تأشيرة|دخول|वीज़ा|प्रवेश|vize|citoyenneté/iu;
 const eventKinds = [
-  ['exhibition', /выстав|exhibit|展览|معرض|प्रदर्श|exposition|sergi/iu],
-  ['concert', /концерт|concert|音乐会|حفلة|संगीत|konser/iu],
+  ['exhibition', /выстав|exhibit|展[览覽]|معرض|معارض|प्रदर्श|exposition|sergi/iu],
+  ['concert', /концерт|concert|音乐会|音樂會|حفل|سंगीत|konser/iu],
   ['festival', /фестивал|festival|节庆|مهرجان|उत्सव/iu],
 ];
+const eventCategories = question => eventKinds.filter(([, pattern]) => pattern.test(question)).map(([kind]) => kind);
+const mentionsEvents = question => eventTerms.test(question) || eventKinds.some(([, pattern]) => pattern.test(question));
 const entryGuidance = [
   'Откройте «Подготовка к поездке» и выберите страну гражданства. Там есть справка по въезду и ссылки на официальные источники.',
   'Open Trip Preparation and select your country of citizenship for entry guidance and links to official sources.',
@@ -86,6 +88,7 @@ function dateHints(today) {
   const weekday = date.getUTCDay();
   const toSaturday = (6 - weekday + 7) % 7;
   return {
+    yesterday: shift(-1),
     tomorrow: shift(1),
     weekend: weekday === 0 ? [today] : [shift(toSaturday), shift(toSaturday + 1)],
   };
@@ -94,14 +97,19 @@ function dateHints(today) {
 function findEventDays(question, dates) {
   const days = question.match(/\b20\d{2}-\d{2}-\d{2}\b/g) ?? [];
   if (/сегодня|\btoday\b|今天|今日|اليوم|आज|aujourd[’']hui|bugün/iu.test(question)) days.push(dates.today);
-  if (/завтра|\btomorrow\b|明天|غد[ًاا]|demain|yarın/iu.test(question)) days.push(dates.tomorrow);
+  if (/завтра|\btomorrow\b|明天|غد(?:ً?ا|اً)?(?!\p{L})|demain|yarın/iu.test(question)) days.push(dates.tomorrow);
+  if (/(?:^|\s)कल(?=\s|[।?]|$)/u.test(question)) {
+    // Hindi uses the same word for yesterday and tomorrow. A past-tense verb disambiguates it.
+    const past = /(?:^|\s)(?:था|थी|थे|थीं|हुआ|हुई|हुए|लगी|लगीं)(?=[\s।?]|$)/u.test(question);
+    days.push(past ? dates.yesterday : dates.tomorrow);
+  }
   if (/на выходн|this weekend|本周末|ce week-end|bu hafta sonu/iu.test(question)) days.push(...dates.weekend);
   return days;
 }
 
 function matchingEvents(question, dates, candidates = events) {
   const days = findEventDays(question, dates);
-  const kinds = eventKinds.filter(([, pattern]) => pattern.test(question)).map(([kind]) => kind);
+  const kinds = eventCategories(question);
   return candidates.filter(event => event.region === 'moscow' && event.eventEnd >= dates.today &&
     (!kinds.length || kinds.includes(event.kind)) &&
     (!days.length || days.some(day => event.eventStart <= day && event.eventEnd >= day)))
@@ -148,7 +156,7 @@ function catalogueAnswer(input, question, fallback = false) {
   }
   if (/зим(?:а|у|ой|н)|\bwinter\b/iu.test(question) &&
       (/москв|moscow|погуля|прогул|куда сход|walk/iu.test(question) || /^(?:зима|winter)[?!. ]*$/iu.test(question)) &&
-      !eventTerms.test(question)) {
+      !mentionsEvents(question)) {
     const festival = events.find(item => item.id === 4001 && item.eventEnd >= moscowDate.format(new Date()));
     return itinerary(say('winterWalk'), ['gate', 'vdnh', 'cosmos'], festival ? [festival.id] : []);
   }
@@ -175,8 +183,8 @@ function catalogueAnswer(input, question, fallback = false) {
   }
   const today = moscowDate.format(new Date());
   const dates = {today, ...dateHints(today)};
-  const asksForList = /^(?:какие|что (?:есть|ид[её]т|проходит|будет|в афише|сегодня|завтра)|куда сходить|покажи(?:те)?|есть ли|what(?:'s| is| are)|show|any|are there|quels?|quelles?|affichez|y a-t-il|hangi|bugün|yarın|ما|هل|اعرض|कौन|क्या|दिखा)(?:[\s?!.,]|$)|(?:有哪些|什么|请显示|请问|有.*吗)/iu.test(question);
-  const namesEventType = eventTerms.test(question);
+  const asksForList = /^(?:что (?:есть|ид[её]т|проходит|будет|в афише|сегодня|завтра)|куда сходить|покажи(?:те)?|есть ли|show|any|are there|affichez|y a-t-il|bugün|yarın|ما|هل|اعرض|क्या|दिखा)(?:[\s?!.,]|$)|(?:^|\s)(?:какие|what|which|quels?|quelles?|hangi)\s|有哪些|什么|请显示|请问|有.*吗|कौन/iu.test(question);
+  const namesEventType = mentionsEvents(question);
   const refersToEvents = /^(?:а |and |what about)|из (?:них|этих)|of (?:these|them)/iu.test(question);
   const ticketQuestion = /билет|стоим|цена|адрес|где проходит|где пройд|расписан|время сеанса|ticket|price|venue|where is it|schedule|门票|地址|时间表|تذاكر|عنوان|أين|टिकट|पता|billet|tarif|lieu|horaire|bilet|adres|ücret/iu.test(question);
   const event = namedEvent(question, languageIndex) ??
@@ -184,12 +192,12 @@ function catalogueAnswer(input, question, fallback = false) {
   if (event && ticketQuestion) {
     return result(say('eventTickets'), ['events'], [event.id]);
   }
-  if (event && !findEventDays(question, dates).length) {
+  const dateQuery = findEventDays(question, dates).length > 0;
+  if (event && !dateQuery) {
     return result(event.summary[languageIndex] || say('eventDetails'), ['events'], [event.id]);
   }
-  const dateQuery = findEventDays(question, dates).length > 0;
   if (dateQuery && refersToEvents && !namesEventType && previousEvents.length) {
-    const categories = eventKinds.filter(([, pattern]) => pattern.test(previousQuestion)).map(([kind]) => kind);
+    const categories = eventCategories(previousQuestion);
     const candidates = events.filter(item => categories.length ? categories.includes(item.kind) :
       previousEvents.length !== 1 || previousEvents.includes(item.id));
     const hits = matchingEvents(question, dates, candidates);
@@ -202,7 +210,7 @@ function catalogueAnswer(input, question, fallback = false) {
     };
   }
   const mentionsPreference = /бесплат|платн|реб[её]н|дет[ье]|рядом|метро|стоим|билет|популяр|лучше|вечер|утром|free|child|near|price|ticket|best|evening/iu.test(question);
-  const dateBrowsing = dateQuery && /куда сходить|что (?:есть|ид[её]т|проходит|будет)|things to do|where to go|what(?:'s| is) on/iu.test(question);
+  const dateBrowsing = dateQuery && /куда сходить|что (?:есть|ид[её]т|проходит|будет)|things to do|where to go|what(?:['’]s| is) (?:on|happening)/iu.test(question);
   const wantsFree = /бесплат|\bfree\b|免费|مجان|निःशुल्क|मुफ़्त|gratuit|ücretsiz/iu.test(question);
   const wantsFamily = /для дете|с детьм|для реб[её]н|с реб[её]н|семейн|for children|with kids|family-friendly|儿童|للأطفال|बच्चों के लिए|pour enfants|çocuklar için/iu.test(question);
   if ((namesEventType || dateBrowsing || refersToEvents && previousEvents.length) && (wantsFree || wantsFamily)) {
@@ -217,10 +225,11 @@ function catalogueAnswer(input, question, fallback = false) {
       : say('unconfirmedEvents', { preference }) + (hits.length ? ' ' + say('similarEvents') : '');
     return { ...result(answer, ['events'], (confirmed.length ? confirmed : hits).slice(0, 5).map(event => event.id)), canExplain: false };
   }
-  if ((namesEventType || dateBrowsing) && (fallback || ((asksForList || (namesEventType && dateQuery && question.split(/\s+/).length <= 4)) && !mentionsPreference))) {
+  if ((namesEventType || dateBrowsing) && (fallback || ((asksForList || dateQuery) && !mentionsPreference))) {
     const hits = matchingEvents(question, dates).slice(0, 5);
     const answer = say(hits.length ? 'matchingEvents' : 'noEvents');
     const response = result(answer, ['events'], hits.map(event => event.id));
+    if (dateQuery) response.canExplain = false;
     if (fallback && mentionsPreference && hits.length) {
       response.matchEvent = true;
       response.answer = say('checkEventPreference');
@@ -346,8 +355,8 @@ export async function generateAnswer(input, config, request = fetch, signal, onD
   const followup = replyFollowup.test(question) || /^(?:а|и)\s|^(?:what if|instead)\b/iu.test(question);
   const previousQuestion = history.findLast(turn => turn.role === 'user')?.text ?? '';
   const asksEvents = config.workersAI
-    ? eventTerms.test(question) || followup && eventTerms.test(previousQuestion)
-    : eventTerms.test(conversation);
+    ? mentionsEvents(question) || followup && mentionsEvents(previousQuestion)
+    : mentionsEvents(conversation);
   if (entryTerms.test(question) || (!asksEvents && /^(а |а для|and |what about)/iu.test(question) && entryTerms.test(conversation))) {
     return { answer: entryGuidance[languageIndex], pageIds: ['prepare'], eventIds: [], placeIds: [], itinerary: false };
   }
