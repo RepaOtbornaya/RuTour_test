@@ -232,7 +232,7 @@ export function createConciergeKnowledge(embassies, diplomacy, places, cities = 
 
     const previous = context.kind === 'guide' && guides.find(item => item.id === context.id);
     const regionMention = /подмосков|московск\p{L}* област|за город|не в москв|moscow region|outside moscow|day trip from moscow/iu.test(question);
-    const travelRequest = /куда|что (?:посмотреть|делать|увидеть)|куда-нибудь|порекомендуй|посоветуй|погуля|поехать|съездить|провести.{0,12}(?:день|выходн)|маршрут|what to see|where to go|things to do|recommend|day trip/iu.test(question);
+    const travelRequest = /куда (?:сход|идти|пойти|съезд|ехать|погуля)|что (?:посмотреть|делать|увидеть)(?:[?!.]*$|.{0,30}(?:москв|город|выходн|поездк))|погуля|поехать|съездить|провести.{0,12}(?:день|выходн)|пешеходн.{0,12}маршрут|what to see|where to go|things to do|day trip/iu.test(question);
     const requestedTopic = topicRequests.find(([, pattern]) => pattern.test(question))?.[0];
     const destinations = guides.filter(item => item.region === 'mo' && item.match.test(question));
     if (destinations.length > 1 && /сравн| или |compare| or /iu.test(question)) {

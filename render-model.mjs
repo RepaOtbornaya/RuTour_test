@@ -7,6 +7,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { workersAIConfig } from './concierge-cloud.mjs';
 
 const release = 'b13098';
 const directory = fileURLToPath(new URL('./.rutour-model/', import.meta.url));
@@ -26,7 +27,7 @@ export function useRenderModel(env = process.env) {
   const render = env.RENDER === 'true' || origin?.hostname.endsWith('.onrender.com');
   const externalModel = env.RUTOUR_MODEL && env.RUTOUR_MODEL_KEY &&
     URL.parse(env.RUTOUR_MODEL_URL || '')?.protocol === 'https:';
-  return render && process.platform === 'linux' && process.arch === 'x64' && !externalModel;
+  return render && process.platform === 'linux' && process.arch === 'x64' && !externalModel && !workersAIConfig(env);
 }
 
 async function download(url, output, sha256) {

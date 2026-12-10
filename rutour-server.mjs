@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { renderModel, startRenderModel, useRenderModel } from './render-model.mjs';
 import { createConciergeKnowledge, ecuador, metroAsset } from './concierge-knowledge.mjs';
 import { answerMetroRoute, metroStationChoices } from './metro-routing.mjs';
+import { answerGeneralQuestion, workersAIConfig, workersAIOptions } from './concierge-cloud.mjs';
 
 const html = await readFile(new URL('./RUtour.html', import.meta.url), 'utf8');
 const conciergeSource = await readFile(new URL('./site-concierge.js', import.meta.url), 'utf8');
@@ -145,7 +146,9 @@ function catalogueAnswer(input, question, fallback = false) {
       links: [{url: 'https://flotilla-radisson.ru/', label: isRussian ? 'Расписание и билеты у оператора' : 'Cruise schedule and tickets'}],
     };
   }
-  if (/зим(?:а|у|ой|н)|\bwinter\b/iu.test(question) && !eventTerms.test(question)) {
+  if (/зим(?:а|у|ой|н)|\bwinter\b/iu.test(question) &&
+      (/москв|moscow|погуля|прогул|куда сход|walk/iu.test(question) || /^(?:зима|winter)[?!. ]*$/iu.test(question)) &&
+      !eventTerms.test(question)) {
     const festival = events.find(item => item.id === 4001 && item.eventEnd >= moscowDate.format(new Date()));
     const text = isRussian
       ? 'Зимой в Москве можно прогуляться по ВДНХ и зайти в музей космонавтики, чтобы согреться. Начни у главного входа ВДНХ.'
@@ -244,9 +247,10 @@ function catalogueAnswer(input, question, fallback = false) {
     return response;
   }
   if (!fallback) return null;
-  return result(isRussian
+  return { ...result(isRussian
     ? 'Спроси про событие, дату или раздел RuTour. Например: «Какие выставки завтра?»'
-    : 'Ask about an event, date, or section of RuTour. For example: “What exhibitions are on tomorrow?”', ['events', 'routes']);
+    : 'Ask about an event, date, or section of RuTour. For example: “What exhibitions are on tomorrow?”', ['events', 'routes']),
+    generalFallback: true };
 }
 
 async function explainCatalogue(input, question, answer, config, signal) {
@@ -309,7 +313,8 @@ async function explainCatalogue(input, question, answer, config, signal) {
     headers: { ...(config.key ? { Authorization: `Bearer ${config.key}` } : {}), 'Content-Type': 'application/json' },
     redirect: 'error',
     signal: AbortSignal.any([signal, AbortSignal.timeout(config.bundled ? 26_000 : 14_000)]),
-    body: JSON.stringify({ model: config.model, temperature: 0.1, stream: false, ...completion }),
+    body: JSON.stringify({ model: config.model, temperature: 0.1, stream: false,
+      ...(config.workersAI ? workersAIOptions : {}), ...completion }),
   });
   if (!result.ok) throw new Error(`Model request returned HTTP ${result.status}`);
   const content = (await result.json()).choices?.[0]?.message?.content;
@@ -342,28 +347,37 @@ async function explainCatalogue(input, question, answer, config, signal) {
   return text;
 }
 
-export async function generateAnswer(input, config, request = fetch) {
+export async function generateAnswer(input, config, request = fetch, signal) {
   const question = typeof input?.question === 'string' ? input.question.trim() : '';
   const languageIndex = languages.indexOf(input?.language);
   if (!question || question.length > 600 || languageIndex < 0) {
     throw new TypeError('Invalid question or language');
   }
   const localModel = isLocalModel(config.url);
-  const history = (Array.isArray(input.history) ? input.history : []).slice(localModel ? -4 : -6)
+  const history = (Array.isArray(input.history) ? input.history : []).slice(localModel || config.workersAI ? -4 : -6)
     .filter(turn => turn && ['user', 'assistant'].includes(turn.role) && typeof turn.text === 'string')
     .map(turn => ({
       role: turn.role,
-      text: turn.text.slice(0, localModel ? 240 : 1200),
+      text: turn.text.slice(0, localModel ? 240 : config.workersAI ? 360 : 1200),
       ...(turn.role === 'assistant' && Array.isArray(turn.eventIds)
         ? { eventIds: selectIds(turn.eventIds, catalogueEventIds, 5) } : {}),
     }));
   const conversation = [question, ...history.filter(turn => turn.role === 'user').map(turn => turn.text)].join(' ');
   const query = new Set(words(conversation));
-  const asksEvents = eventTerms.test(conversation);
+  const followup = replyFollowup.test(question) || /^(?:а|и)\s|^(?:what if|instead)\b/iu.test(question);
+  const previousQuestion = history.findLast(turn => turn.role === 'user')?.text ?? '';
+  const asksEvents = config.workersAI
+    ? eventTerms.test(question) || followup && eventTerms.test(previousQuestion)
+    : eventTerms.test(conversation);
   if (entryTerms.test(question) || (!asksEvents && /^(а |а для|and |what about)/iu.test(question) && entryTerms.test(conversation))) {
     return { answer: entryGuidance[languageIndex], pageIds: ['prepare'], eventIds: [], placeIds: [], itinerary: false };
   }
   const asksNavigation = navigationTerms.test(question);
+  const timeout = AbortSignal.timeout(localModel ? 22000 : 14000);
+  const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  if (config.workersAI && !asksEvents && !asksNavigation) {
+    return answerGeneralQuestion(question, history, languageNames.of(input.language), config, request, requestSignal);
+  }
   const route = selectIds(input.routeIds, new Set(catalogue.map(place => place.id)), 10);
   const today = moscowDate.format(new Date());
   const dates = { today, ...dateHints(today) };
@@ -373,13 +387,13 @@ export async function generateAnswer(input, config, request = fetch) {
   const eventCandidates = localModel && asksNavigation && !asksEvents ? [] :
     events.filter(event => !previousEventIds || previousEventIds.includes(event.id));
   const upcoming = matchingEvents(question, dates, eventCandidates)
-    .slice(0, localModel ? 4 : 30)
+    .slice(0, localModel || config.workersAI ? 4 : 30)
     .map(event => ({
       id: event.id, title: event.title[languageIndex] || event.title[1],
       type: event.kind, start: event.eventStart, end: event.eventEnd,
-      summary: (event.summary[languageIndex] || event.summary[1]).slice(0, localModel ? 130 : 600),
+      summary: (event.summary[languageIndex] || event.summary[1]).slice(0, localModel || config.workersAI ? 130 : 600),
     }));
-  const relevant = (localModel && (asksEvents || asksNavigation) ? [] : catalogue).map(place => {
+  const relevant = ((localModel || config.workersAI) && (asksEvents || asksNavigation) ? [] : catalogue).map(place => {
     const names = [...place.name, ...place.metroStations?.slice(0, 2).map(station => station.name) ?? []];
     const terms = new Set(words(names.join(' ')));
     const score = [...query].filter(word => terms.has(word)).length;
@@ -407,7 +421,7 @@ export async function generateAnswer(input, config, request = fetch) {
     method: 'POST',
     headers: { ...(config.key ? { Authorization: `Bearer ${config.key}` } : {}), 'Content-Type': 'application/json' },
     redirect: 'error',
-    signal: AbortSignal.timeout(localModel ? 22000 : 14000),
+    signal: requestSignal,
     body: JSON.stringify({
       model: config.model,
       ...(detail ? { temperature: 0.1, max_tokens: 60 } : localModel ? {
@@ -416,6 +430,8 @@ export async function generateAnswer(input, config, request = fetch) {
           schema: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false },
         },
         temperature: 0.15, max_tokens: 130,
+      } : config.workersAI ? {
+        ...workersAIOptions, response_format: { type: 'json_object' }, temperature: 0.15, max_completion_tokens: 170,
       } : {}),
       messages: detail ? [
         { role: 'system', content: `Answer in one short sentence in ${languageNames.of(input.language)}. Use only the catalogue note. If insufficient, say so. No links.` },
@@ -458,6 +474,8 @@ export function createRUtourServer(config) {
   }
   const modelConfigured = Boolean(config.model &&
     (isLocalModel(config.url) || (config.key && URL.parse(config.url ?? '')?.protocol === 'https:')));
+  const workersAI = modelConfigured && config.workersAI;
+  const pageHtml = workersAI ? siteHtml.replace('const conciergeWorkersAI = false;', 'const conciergeWorkersAI = true;') : siteHtml;
   let active = 0;
   let requests = 0;
   let windowStart = Date.now();
@@ -485,7 +503,7 @@ export function createRUtourServer(config) {
       }).end(req.method === 'GET' ? metroSvg : undefined);
     }
     if (req.method === 'GET' && ['/', '/RUtour.html'].includes(req.url)) {
-      return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(siteHtml);
+      return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(pageHtml);
     }
     const explanation = req.url === '/api/concierge/explain';
     if (req.method !== 'POST' || (!explanation && req.url !== '/api/concierge')) return json(404, { error: 'Not found' });
@@ -524,7 +542,12 @@ export function createRUtourServer(config) {
       }
       const fallback = () => {
         const answer = catalogueAnswer(input, question, true);
-        return answer ? json(200, { ...answer, mayExplain }) : json(503, { error: 'Model unavailable' });
+        if (workersAI && (!answer || answer.generalFallback)) {
+          return json(200, { answer: '', pageIds: [], eventIds: [], placeIds: [], modelUnavailable: true });
+        }
+        if (!answer) return json(503, { error: 'Model unavailable' });
+        const { generalFallback, ...reply } = answer;
+        return json(200, { ...reply, mayExplain: workersAI ? false : mayExplain });
       };
       const source = explanation && (direct ?? catalogueAnswer(input, question, true));
       const cacheKey = explanation && mayExplain && source && !source.fallback && !replyFollowup.test(question)
@@ -537,8 +560,8 @@ export function createRUtourServer(config) {
       active++;
       requests++;
       const controller = new AbortController();
-      const cancelExplanation = () => controller.abort();
-      if (explanation) res.once('close', cancelExplanation);
+      const cancelGeneration = () => controller.abort();
+      res.once('close', cancelGeneration);
       try {
         if (explanation) {
           const text = await explainCatalogue(input, question, source, config, controller.signal);
@@ -550,12 +573,13 @@ export function createRUtourServer(config) {
           }
           return json(200, { answer: text });
         }
-        return json(200, await generateAnswer(input, config));
+        const answer = await generateAnswer(input, config, fetch, controller.signal);
+        if (!controller.signal.aborted) return json(200, answer);
       } catch {
         if (controller.signal.aborted) return;
         return explanation ? json(200, { answer: '' }) : fallback();
       } finally {
-        if (explanation) res.off('close', cancelExplanation);
+        res.off('close', cancelGeneration);
         active--;
       }
     } catch (error) {
@@ -568,7 +592,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const publicOrigin = process.env.RUTOUR_PUBLIC_ORIGIN || process.env.RENDER_EXTERNAL_URL;
   const port = Number(process.env.PORT || process.env.RUTOUR_PORT || 8787);
   const bundled = useRenderModel();
-  const config = bundled ? renderModel : {
+  const config = bundled ? renderModel : workersAIConfig() ?? {
     url: process.env.RUTOUR_MODEL_URL,
     key: process.env.RUTOUR_MODEL_KEY,
     model: process.env.RUTOUR_MODEL,

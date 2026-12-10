@@ -1,13 +1,22 @@
 // --- features/concierge.js ---
+const conciergeWorkersAI = false;
 const conciergePageLabels = {
  home:'homeTitle', events:'eventsTitle', prepare:'prepare', arrival:'arrival',
  routes:'routes', tours:'excursions', hotels:'hotels', restaurants:'restaurants',
  cash:'cash', guide:'guide', alerts:'alerts', contacts:'contacts',
 };
 function conciergeIntro() {
+ if(conciergeWorkersAI)return jt('Спросите о Москве, поездках или на общую тему.',
+   'Ask about Moscow, trips, or a general topic.', '可以询问莫斯科、旅行或一般话题。');
  return jt('Спросите о Москве, Подмосковье, афише или контактах посольства.',
    'Ask about Moscow, the Moscow region, events or embassy contacts.',
    '可以询问莫斯科、莫斯科州、活动或使馆联系方式。');
+}
+function conciergeModelNotice() {
+ if(!conciergeWorkersAI)return '';
+ return `<p>${jt('Для генерации вопрос и последние реплики могут передаваться Cloudflare. Не вводите личные данные.',
+  'To generate a reply, RuTour may send your question and recent messages to Cloudflare. Avoid sharing personal information.',
+  '为生成回复，RuTour 可能会将您的问题和最近的消息发送给 Cloudflare。请勿输入个人信息。')}</p>`;
 }
 function openConciergeEvents() {
  eventFilter='allEvents';
@@ -52,7 +61,7 @@ function conciergeQuickQuestion(id) {
  return jt('Куда съездить в Подмосковье на день?','Where can I go on a day trip in the Moscow region?','莫斯科州有哪些适合一日游的地方？');
 }
 function conciergePage() {
- return `<div class="wrap journey-workspace"><div class="concierge-layout"><aside class="concierge-intro"><p class="kicker">RUTOUR ASSISTANT</p><h2>${t('concierge')}</h2><p>${conciergeIntro()}</p><div class="question-chips vertical">${['eventToday','prepare','centerWalk','boatTrip'].map(k=>`<button data-ask="${k}">${t(k)}</button>`).join('')}<button data-concierge-ask="region">${jt('Поездка в Подмосковье','Moscow region day trip','莫斯科州一日游')}</button><button data-concierge-ask="metro">${jt('Схема метро','Metro map','地铁图')}</button><button data-concierge-ask="metro-route">${jt('Маршрут на метро','Metro route','地铁路线')}</button></div><div class="dialoglinks"><button class="plain" id="resetConcierge">${t('routeReset')}</button><button class="plain" id="resetConciergeInterests" ${Object.keys(conciergeInterests).length?'':'hidden'}>${jt('Сбросить предпочтения','Clear preferences','清除偏好')}</button></div></aside><section class="concierge-conversation"><div id="conciergeMessages" class="conversation" role="log" aria-live="polite" aria-relevant="additions">${conciergeConversation()}</div><form id="assistantForm" class="ask-form"><label class="sr-only" for="assistantQuestion">${conciergePrompt()}</label><input id="assistantQuestion" maxlength="600" placeholder="${conciergePrompt()}" required autocomplete="off"><button class="btn" type="submit" ${conciergeRequest?"disabled":""}>${jt('Отправить','Send','发送','إرسال','भेजें','Envoyer','Gönder')}</button></form><datalist id="conciergeMetroStations"></datalist></section></div><section id="conciergeRoute">${conciergeRouteMarkup()}</section></div>`;
+ return `<div class="wrap journey-workspace"><div class="concierge-layout"><aside class="concierge-intro"><p class="kicker">RUTOUR ASSISTANT</p><h2>${t('concierge')}</h2><p>${conciergeIntro()}</p><div class="question-chips vertical">${['eventToday','prepare','centerWalk','boatTrip'].map(k=>`<button data-ask="${k}">${t(k)}</button>`).join('')}<button data-concierge-ask="region">${jt('Поездка в Подмосковье','Moscow region day trip','莫斯科州一日游')}</button><button data-concierge-ask="metro">${jt('Схема метро','Metro map','地铁图')}</button><button data-concierge-ask="metro-route">${jt('Маршрут на метро','Metro route','地铁路线')}</button></div><div class="dialoglinks"><button class="plain" id="resetConcierge">${t('routeReset')}</button><button class="plain" id="resetConciergeInterests" ${Object.keys(conciergeInterests).length?'':'hidden'}>${jt('Сбросить предпочтения','Clear preferences','清除偏好')}</button></div></aside><section class="concierge-conversation"><div id="conciergeMessages" class="conversation" role="log" aria-live="polite" aria-relevant="additions">${conciergeConversation()}</div><form id="assistantForm" class="ask-form"><label class="sr-only" for="assistantQuestion">${conciergePrompt()}</label><input id="assistantQuestion" maxlength="600" placeholder="${conciergePrompt()}" required autocomplete="off"><button class="btn" type="submit" ${conciergeRequest?"disabled":""}>${jt('Отправить','Send','发送','إرسال','भेजें','Envoyer','Gönder')}</button></form>${conciergeModelNotice()}<datalist id="conciergeMetroStations"></datalist></section></div><section id="conciergeRoute">${conciergeRouteMarkup()}</section></div>`;
 }
 function conciergeConversation() {
  return conciergeMessages.length ? conciergeMessages.map(m=>`<div class="chat-message ${m.role}"><span class="tiny">${m.role==='user'?jt('Вы','You','您','أنت','आप','Vous','Siz'):'RUtour'}</span>${m.role==='user'?`<p>${esc(m.text)}</p>`:`${m.fallback?`<p class="note">${jt('ИИ сейчас недоступен. Ответ из каталога RuTour.','AI is currently unavailable. Answer from the RuTour catalogue.','AI 暂不可用。以下是 RuTour 目录中的信息。')}</p>`:''}${conciergeResponseMarkup(m)}`}</div>`).join('') : `<div class="chat-welcome"><span class="assistant-mark" aria-hidden="true">✦</span><h2>${conciergePrompt()}</h2><p>${jt('Составим прогулку, найдём событие или разберёмся с поездкой. Выберите пример или напишите свой запрос.','Plan a walk, find an event or prepare for your trip. Choose an example or type your request.','规划散步、查找活动或准备旅程。请选择示例，或输入您的需求。')}</p></div>`;
@@ -144,6 +153,9 @@ async function answerConcierge(question) {
    const data=await result.json();
    if(conciergeRequest!==controller)return;
    if(typeof data.answer!=='string'||!Array.isArray(data.placeIds))throw new Error('Invalid answer');
+   if(data.modelUnavailable)data.answer=jt('Сейчас ИИ недоступен. Попробуйте ещё раз позже. Афиша и справочник RuTour доступны.',
+    'AI is temporarily unavailable. Try again later. RuTour listings and the directory are available.',
+    'AI 暂时不可用，请稍后再试。RuTour 的活动和指南仍可使用。');
    const places=data.placeIds.map(cataloguePlace).filter(Boolean);
    const intent=data.fallback?conciergeIntent(question):'';
    if(data.fallback&&(['directions','add','remove','short','replace'].includes(intent)||
