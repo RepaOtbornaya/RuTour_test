@@ -216,19 +216,22 @@ export function createConciergeKnowledge(embassies, diplomacy, places) {
     const previous = context.kind === 'guide' && guides.find(item => item.id === context.id);
     const regionMention = /подмосков|московск\p{L}* област|за город|не в москв|moscow region|outside moscow|day trip from moscow/iu.test(question);
     const travelRequest = /куда|что (?:посмотреть|делать|увидеть)|куда-нибудь|порекомендуй|посоветуй|погуля|поехать|съездить|провести.{0,12}(?:день|выходн)|маршрут|what to see|where to go|things to do|recommend|day trip/iu.test(question);
+    const requestedTopic = topicRequests.find(([, pattern]) => pattern.test(question))?.[0];
     const destinations = guides.filter(item => item.region === 'mo' && item.match.test(question));
     if (destinations.length > 1 && /сравн| или |compare| or /iu.test(question)) {
-      return result(destinations.map(item =>
-        `• ${localized(item.name, input)}. ${localized(item.summary, input)}`).join('\n'), {
+      const bestMatch = requestedTopic && destinations.find(item => item.topic === requestedTopic);
+      const comparison = destinations.map(item => `• ${localized(item.name, input)}. ${localized(item.summary, input)}`).join('\n');
+      const recommendation = bestMatch && localized([`Начните с направления «${bestMatch.name[0]}». ${bestMatch.summary[0]}`,
+        `Start with ${bestMatch.name[1]}. ${bestMatch.summary[1]}`], input);
+      return result([recommendation, comparison].filter(Boolean).join('\n\n'), {
         context: { kind: 'region', id: 'mo' },
         links: destinations.map(item => link(item.url, localized(item.name, input))),
-        canExplain: true,
+        canExplain: !bestMatch,
       });
     }
     const matched = destinations[0] ??
       guides.find(item => item.id === 'history' && item.match.test(question)) ??
       guides.find(item => item.region === 'moscow' && !regionMention && item.id !== 'family' && item.match.test(question));
-    const requestedTopic = topicRequests.find(([, pattern]) => pattern.test(question))?.[0];
     const contextual = (previous || context.kind === 'region') && /^(?:а |and |what about )/iu.test(question);
     const previousRegion = previous?.region || (context.kind === 'region' ? context.id : '');
     const region = regionMention || (!/в москве|in moscow/iu.test(question) && contextual && previousRegion === 'mo') ? 'mo' : 'moscow';

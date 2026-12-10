@@ -247,6 +247,7 @@ async function explainCatalogue(input, question, answer, config) {
     : '';
   const note = answer && !answer.fallback && !answer.eventIds.length ? answer.answer.slice(0, 570) : '';
   const reference = (answer?.source === 'guide' ? [note] : [...facts, note]).filter(Boolean).join('\n');
+  const isGuide = answer?.source === 'guide';
   const instruction = input.language === 'ru'
     ? (reference
       ? 'Ты помощник туриста. Ответь по-русски одной или двумя короткими фразами на вопрос. Используй только справку. Поясни, что выбрать и почему, если в вопросе просят совет. Без вступления, дат и цен, которых нет в справке.'
@@ -254,10 +255,10 @@ async function explainCatalogue(input, question, answer, config) {
     : (reference
       ? `Reply in ${languageNames.of(input.language)} using only the reference. Give one or two short sentences. For recommendations, explain what to choose and why. Do not invent dates, prices or places.`
       : `In ${languageNames.of(input.language)}, ask the tourist one short clarifying question about exploring Moscow or its events.`);
-  const prompt = [instruction,
-    reference && `${input.language === 'ru' ? 'Справка' : 'Reference'}: ${reference}`,
-    previous && `${input.language === 'ru' ? 'До этого' : 'Previous question'}: ${previous}`,
-    `${input.language === 'ru' ? 'Вопрос' : 'Question'}: ${question.slice(0, 260)}`]
+  const questionLine = `${input.language === 'ru' ? 'Вопрос' : 'Question'}: ${question.slice(0, 260)}`;
+  const referenceLine = reference && `${input.language === 'ru' ? 'Справка' : 'Reference'}: ${reference}`;
+  const prompt = [instruction, previous && `${input.language === 'ru' ? 'До этого' : 'Previous question'}: ${previous}`,
+    ...(isGuide ? [questionLine, referenceLine, input.language === 'ru' ? 'Совет туристу:' : 'Travel advice:'] : [referenceLine, questionLine])]
     .filter(Boolean).join('\n\n');
   const result = await fetch(config.url, {
     method: 'POST',
@@ -272,10 +273,19 @@ async function explainCatalogue(input, question, answer, config) {
   if (!result.ok) throw new Error(`Model request returned HTTP ${result.status}`);
   const content = (await result.json()).choices?.[0]?.message?.content;
   const text = typeof content === 'string'
-    ? content.trim().replace(/^(?:справка|ответ|reference|answer):\s*/iu, '')
+    ? content.trim().replace(/^(?:справка|ответ|совет(?: туристу)?|reference|answer|travel advice):\s*/iu, '')
       .match(/[^\n.!?]+[.!?](?=\s|$)/gu)?.slice(0, 2).join(' ').trim() : '';
   if (!text || (!reference && !text.endsWith('?')) || /https?:|[<>]|(?:пожалуйста,? )?предоставьте|please provide/iu.test(text) ||
       (input.language === 'ru' && !/[А-Яа-яЁё]{3}/u.test(text))) return '';
+  const contentWords = words(text).join(' ');
+  if (!contentWords || words(question).join(' ').includes(contentWords)) return '';
+  if (reference) {
+    if (text.includes('?') || words(reference).join(' ').includes(contentWords)) return '';
+    const anchors = value => words(value).filter(word => word.length >= 5).map(word => word.slice(0, 4));
+    const promptTerms = new Set(anchors(question));
+    const factTerms = new Set(anchors(reference).filter(term => !promptTerms.has(term)));
+    if (!anchors(text).some(term => factTerms.has(term))) return '';
+  }
   return text;
 }
 
@@ -465,10 +475,10 @@ export function createRUtourServer(config) {
       try {
         if (explanation) {
           const text = await explainCatalogue(input, question, source, config);
-          if (text && cacheKey) {
+          if (cacheKey) {
             cachedReplies.delete(cacheKey);
             if (cachedReplies.size >= 100) cachedReplies.delete(cachedReplies.keys().next().value);
-            cachedReplies.set(cacheKey, { answer: text, expires: Date.now() + 15 * 60_000 });
+            cachedReplies.set(cacheKey, { answer: text, expires: Date.now() + (text ? 15 : 2) * 60_000 });
           }
           return json(200, { answer: text });
         }
