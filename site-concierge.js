@@ -248,9 +248,12 @@ function metroRouteMap(route) {
   <figcaption class="note">A — ${esc(route.from)} · B — ${esc(route.to)} · ${jt('Цифры отмечают пересадки.','Numbers mark transfers.','数字标记换乘。')}</figcaption>
  </figure>`;
 }
-function conciergeMetroRouteMarkup(route) {
+function metroRouteHeadline(route) {
  const counts=metroNumber(route.stops,['остановка','остановки','остановок'],['stop','stops']);
  const transfers=metroNumber(route.transfers,['пересадка','пересадки','пересадок'],['transfer','transfers']);
+ return `${route.time?`<strong>${jt('Примерно','About','约')} ${metroMinutes(route.time.totalMinutes)}</strong> · `:''}${counts} · ${transfers}`;
+}
+function conciergeMetroRouteMarkup(route) {
  const time=route.time;
  const breakdown=time?[
   time.trainMinutes?`${jt('В поездах','On trains','乘车')} ${metroMinutes(time.trainMinutes)}`:'',
@@ -260,8 +263,7 @@ function conciergeMetroRouteMarkup(route) {
  let transfer=0;
  const lineBadge=line=>`<strong style="display:inline-block;background:${esc(line.color)};color:white;border-radius:.3rem;
    padding:.05rem .4rem;min-width:1.55em;text-align:center">${esc(line.id)}</strong> ${esc(line.name)}`;
- return `<p>${time?`<strong>${jt('Примерно','About','约')} ${metroMinutes(time.totalMinutes)}</strong> · `:''}${counts} · ${transfers}</p>
-  ${breakdown?`<p class="note">${breakdown}</p>`:''}${metroRouteMap(route)}
+ return `${breakdown?`<p class="note">${breakdown}</p>`:''}${metroRouteMap(route)}
   <ol style="padding-left:1.45rem">${route.steps.map(step=>{
    if(step.kind==='transfer'){
     transfer++;
@@ -282,8 +284,25 @@ function conciergeMetroRouteMarkup(route) {
      ${esc(step.from)} → ${esc(step.to)} · ${metroNumber(stations,['остановка','остановки','остановок'],['stop','stops'])}${Number.isFinite(step.minutes)?` · ≈ ${metroMinutes(step.minutes)}`:''}.
      ${stations>1?esc(jt(`Следующая станция после посадки — «${step.names[1]}».`,`The next stop is ${step.names[1]}.`)):''}
      ${details}</li>`;
-  }).join('')}</ol>
-  ${time?`<p class="note">${jt('Время от платформы до платформы. Оценка зависит от интервалов поездов и темпа ходьбы.',
+  }).join('')}</ol>`;
+}
+function conciergeMetroVariantsMarkup(route) {
+ const titles={
+  fastest:jt('Самый быстрый','Fastest','用时最短'),
+  'fewest-transfers':jt('Минимум пересадок','Fewest transfers','换乘最少'),
+  both:jt('Самый быстрый с минимумом пересадок','Fastest with the fewest transfers','用时和换乘均最少'),
+  direct:jt('Без пересадок','Direct route','无需换乘'),
+ };
+ const alternatives=Array.isArray(route.alternatives)?route.alternatives:[];
+ const options=alternatives.length?[route,...alternatives].map(option=>
+  `<details style="border:1px solid #c5d5e0;border-radius:.65rem;margin-bottom:.75rem">
+   <summary style="cursor:pointer;padding:.75rem"><strong>${titles[option.goal]}</strong> · ${metroRouteHeadline(option)}</summary>
+   <div style="padding:0 .75rem .75rem">${conciergeMetroRouteMarkup(option)}</div>
+  </details>`).join(''):
+  `${titles[route.goal]?`<p><strong>${titles[route.goal]}</strong></p>`:''}
+   <p>${metroRouteHeadline(route)}</p>${conciergeMetroRouteMarkup(route)}`;
+ return `${options}
+  ${route.time?`<p class="note">${jt('Время от платформы до платформы. Оценка зависит от интервалов поездов и темпа ходьбы.',
    'Platform-to-platform estimate. Train frequency and walking pace affect the time.','时间按站台到站台估算，取决于发车间隔和步行速度。')}</p>`:''}
   <p class="note">${jt('Актуальные изменения движения проверяйте на портале «Московский транспорт».',
    'Check Moscow Transport for temporary service changes.','临时运行调整请查询莫斯科交通门户。')}
@@ -331,7 +350,7 @@ function conciergeResponseMarkup(m) {
     ${conciergeContactsMarkup(m.groups)}
     ${m.attachment==='metro'?conciergeMetroMarkup():''}
     ${m.metroPlanner?conciergeMetroPlanner(m.metroPlanner):''}
-    ${m.metroRoute?conciergeMetroRouteMarkup(m.metroRoute):''}
+    ${m.metroRoute?conciergeMetroVariantsMarkup(m.metroRoute):''}
     ${events.length?conciergeEventLinks(events):''}
     <div class="dialoglinks">${m.pageIds.map(pageAction).join('')}${m.links.filter(link=>safeHref(link.url)!=='#'&&/^https:\/\//u.test(link.url)).map(link=>ext(link.url,link.label,'btn secondary')).join('')}${m.placeIds.map(id=>`<button class="btn secondary" data-place="${esc(id)}">${esc(shortPlaceName(cataloguePlace(id)))}</button>`).join('')}</div>
     ${conciergeFeedbackMarkup(m)}`;

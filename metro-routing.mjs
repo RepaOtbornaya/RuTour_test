@@ -8,12 +8,20 @@ function railDistance(a, b) {
   return 111 * Math.hypot((a.lon - b.lon) * 0.56, a.lat - b.lat);
 }
 
+function estimatedWait(lineId) {
+  return lineId === '14' || lineId === '4' || lineId === '4А' ? 3 : 2;
+}
+
 function connect(from, to, mode) {
-  const distance = railDistance(stations.get(from), stations.get(to));
-  const weight = mode === 'ride' ? 1 + distance * 1.65 :
-    mode === 'branch' ? 3 : mode === 'mcc' ? 6 + distance * 10 : 4 + distance * 4;
-  links.get(from).push({ to, mode, weight });
-  links.get(to).push({ to: from, mode, weight });
+  const station = stations.get(from);
+  const distance = railDistance(station, stations.get(to));
+  const isMcc = station.line === '14';
+  // Straight-line distance plus an allowance for starting and stopping.
+  const seconds = mode === 'ride' ? Math.max(60, Math.round(60 *
+    (distance * (isMcc ? 1.22 : 1.05) + (isMcc ? 0.75 : 0.65)))) :
+    60 * (mode === 'branch' ? 1 : Math.round(mode === 'mcc' ? 2.5 + distance * 14 : 2 + distance * 8));
+  links.get(from).push({ to, mode, seconds });
+  links.get(to).push({ to: from, mode, seconds });
 }
 network.ride.forEach(([a, b]) => connect(a, b, 'ride'));
 network.transfers.forEach(([a, b, mode]) => connect(a, b, mode));
@@ -50,14 +58,18 @@ export const metroStationChoices = [...stations.values()]
 const metroPage = 'https://transport.mos.ru/metro/map';
 const signals = /метро|мцк|subway|\bmetro\b|\bmcc\b/iu;
 const routeWords = /маршрут|проезд|ехат|добра|еду|пересад|сколько (?:займ|времени|минут)|время в пути|route|how (?:to|do i) get|how long|travel/iu;
-const fewerChanges = /(?:меньше|минимум) пересад|fewest transfers|fewer transfers/iu;
+const fewerChanges = /(?:меньше|минимум(?:ом)?|минимальн\p{L}*(?: числ\p{L}*| количеств\p{L}*)?) пересад|fewest transfers|fewer transfers/iu;
+const fastest = /быстр\p{L}*|fastest/iu;
 const noChanges = /без пересад|direct (?:train|route)|no transfers/iu;
 
 function parseEndpoints(question) {
   const sanitized = question
+    .replace(/(?:[,;]\s*|\s+и\s+)(?:(?:покажи|сравни|найди|дай)\s+)?(?:сам\p{L}* быстр\p{L}*|вариант\p{L}* с минимумом пересад|с минимумом пересад|the fastest|the fewest transfers).*$/iu,
+      clause => /\s(?:от|из|from)\s|\sс\s.+\sдо\s/iu.test(clause) ? clause : '')
     .replace(/(?:[,;]\s*|\s+и\s+)(?:(?:покажи|подскажи|напиши|скажи)\s+)?(?:где пересесть|где пересад|на карте|где делать пересадки|сколько (?:займ[её]т|длится) пересадка)\S*\s*[?!.]*$/iu, '')
     .replace(/(?:,?\s+(?:(?:на|по)\s+(?:метро|мцк)|по времени|без пересадок|с минимумом пересадок|минимум пересадок|меньше пересадок|by metro|on the metro|no transfers|fewest transfers))+\s*[?!.]*$/iu, '');
-  return sanitized.match(/(?:^|\s)(?:от|из|с|from)\s+(.+?)\s+(?:до|в|на|to)\s+(.+)$/iu)?.slice(1) ??
+  return sanitized.match(/(?:^|\s)(?:от|из|from)\s+(.+?)\s+(?:до|в|на|to)\s+(.+)$/iu)?.slice(1) ??
+    sanitized.match(/(?:^|\s)с\s+(?!(?:минимумом|минимальн\p{L}*)\s)(.+?)\s+(?:до|в|на)\s+(.+)$/iu)?.slice(1) ??
     sanitized.match(/(?:между|between)\s+(.+?)\s+(?:и|and)\s+(.+)$/iu)?.slice(1) ??
     sanitized.replace(/^(?:(?:постройте?\s+|построй\s+)?(?:маршрут(?: на метро| метро)?|metro route)\s*[:\s]*)/iu, '')
       .match(/^(.+?)\s*(?:→|->|\s[—–-]\s)\s*(.+)$/u)?.slice(1);
@@ -81,32 +93,40 @@ function sameInterchange(matches) {
 
 export function shortestMetroPath(startIds, endIds, { direct = false, fewest = false } = {}) {
   const targets = new Set(endIds);
-  const frontier = new Map(startIds.map(id => [id, 0]));
+  const stateKey = (id, onTrain) => `${id}:${onTrain ? 'ride' : 'platform'}`;
+  const rank = (a, b) => fewest
+    ? a.transfers - b.transfers || a.seconds - b.seconds
+    : a.seconds - b.seconds || a.transfers - b.transfers;
+  const frontier = new Map(startIds.map(id => [stateKey(id, false), { id, onTrain: false, seconds: 0, transfers: 0 }]));
   const settled = new Set();
   const previous = new Map();
   while (frontier.size) {
-    let cheapest = Infinity;
-    let node;
-    for (const [id, cost] of frontier) {
-      if (cost < cheapest) { cheapest = cost; node = id; }
+    let bestKey;
+    let best;
+    for (const [key, state] of frontier) {
+      if (!best || rank(state, best) < 0) { best = state; bestKey = key; }
     }
-    frontier.delete(node);
-    if (targets.has(node)) {
+    frontier.delete(bestKey);
+    if (targets.has(best.id)) {
       const path = [];
-      while (previous.has(node)) {
-        const { from, mode } = previous.get(node);
-        path.push({ from, to: node, mode });
-        node = from;
+      while (previous.has(bestKey)) {
+        const { stateKey: prior, edge } = previous.get(bestKey);
+        path.push(edge);
+        bestKey = prior;
       }
       return path.reverse();
     }
-    settled.add(node);
-    for (const edge of links.get(node)) {
-      if (settled.has(edge.to) || direct && edge.mode !== 'ride') continue;
-      const weight = edge.weight + (fewest && edge.mode !== 'ride' ? 1_000 : 0);
-      if (cheapest + weight >= (frontier.get(edge.to) ?? Infinity)) continue;
-      frontier.set(edge.to, cheapest + weight);
-      previous.set(edge.to, { from: node, mode: edge.mode });
+    settled.add(bestKey);
+    for (const edge of links.get(best.id)) {
+      const onTrain = edge.mode === 'ride';
+      const nextKey = stateKey(edge.to, onTrain);
+      if (settled.has(nextKey) || (direct && !onTrain)) continue;
+      const boardingWait = onTrain && !best.onTrain ? estimatedWait(stations.get(best.id).line) * 60 : 0;
+      const next = { id: edge.to, onTrain, seconds: best.seconds + edge.seconds + boardingWait,
+        transfers: best.transfers + Number(!onTrain) };
+      if (frontier.has(nextKey) && rank(next, frontier.get(nextKey)) >= 0) continue;
+      frontier.set(nextKey, next);
+      previous.set(nextKey, { stateKey: bestKey, edge: { from: best.id, ...edge } });
     }
   }
   return null;
@@ -120,7 +140,7 @@ function routeSteps(path) {
     const line = { id: to.line, ...network.lines[to.line] };
     if (edge.mode !== 'ride') {
       steps.push({ kind: 'transfer', mode: edge.mode, from: from.name, to: to.name,
-        fromLine: from.line, line, stationIds: [from.id, to.id] });
+        fromLine: from.line, line, stationIds: [from.id, to.id], seconds: edge.seconds });
       continue;
     }
     const last = steps.at(-1);
@@ -128,39 +148,32 @@ function routeSteps(path) {
       last.to = to.name;
       last.names.push(to.name);
       last.stationIds.push(to.id);
+      last.seconds += edge.seconds;
     } else {
       steps.push({ kind: 'ride', from: from.name, to: to.name, line,
-        names: [from.name, to.name], stationIds: [from.id, to.id] });
+        names: [from.name, to.name], stationIds: [from.id, to.id], seconds: edge.seconds });
     }
   }
   return steps;
 }
 
-function estimatedWait(lineId) {
-  return lineId === '14' || lineId === '4' || lineId === '4А' ? 3 : 2;
-}
-
 function addMetroTimes(steps) {
+  let trainSeconds = 0;
   let trainMinutes = 0;
   let transferMinutes = 0;
   const firstWaitMinutes = steps[0].kind === 'ride' ? estimatedWait(steps[0].line.id) : 0;
   steps.forEach((step, index) => {
     if (step.kind === 'ride') {
-      const points = step.stationIds.map(id => stations.get(id));
-      const distance = points.slice(1).reduce((sum, station, i) => sum + railDistance(points[i], station), 0);
-      const isMcc = step.line.id === '14';
-      // Station coordinates show straight-line distances. The fixed allowance
-      // per stop accounts for stopping and starting on each segment.
-      step.minutes = Math.max(1, Math.round(distance * (isMcc ? 1.22 : 1.05) +
-        (points.length - 1) * (isMcc ? 0.75 : 0.65)));
-      trainMinutes += step.minutes;
+      trainSeconds += step.seconds;
+      // Round the accumulated train time so the displayed steps add up
+      // without changing the order of the estimated totals.
+      const rounded = Math.round(trainSeconds / 60);
+      step.minutes = rounded - trainMinutes;
+      trainMinutes = rounded;
       return;
     }
 
-    const [from, to] = step.stationIds.map(id => stations.get(id));
-    const distance = railDistance(from, to);
-    step.walkMinutes = step.mode === 'branch' ? 1 : Math.round(step.mode === 'mcc'
-      ? 2.5 + distance * 14 : 2 + distance * 8);
+    step.walkMinutes = step.seconds / 60;
     const next = steps[index + 1];
     step.waitMinutes = next?.kind === 'ride' ? estimatedWait(next.line.id) : 0;
     step.minutes = step.walkMinutes + step.waitMinutes;
@@ -210,6 +223,21 @@ function routeMap(path, steps) {
   return { width, height, background, route, stops: ids.map(point), markers };
 }
 
+function describeMetroPath(path, goal) {
+  const steps = routeSteps(path);
+  const time = addMetroTimes(steps);
+  return {
+    goal,
+    steps: steps.map(({stationIds, seconds, ...step}) => step),
+    map: routeMap(path, steps),
+    from: stations.get(path[0].from).name,
+    to: stations.get(path.at(-1).to).name,
+    time,
+    stops: path.filter(edge => edge.mode === 'ride').length,
+    transfers: steps.filter(step => step.kind === 'transfer').length,
+  };
+}
+
 export function answerMetroRoute(input, question) {
   const ru = input.language === 'ru';
   const explicit = signals.test(question);
@@ -235,24 +263,22 @@ export function answerMetroRoute(input, question) {
     const options = ambiguous.map(station => `${station.name} (${station.line})`).join(', ');
     return response(ru ? `Уточните линию станции. Варианты — ${options}.` : `Choose the station’s line. Options are ${options}.`, planner);
   }
-  const path = shortestMetroPath(start.map(s => s.id), end.map(s => s.id), {
-    direct: noChanges.test(question), fewest: fewerChanges.test(question),
-  });
-  if (!path) return response(ru ? 'Между этими станциями нет маршрута с заданными условиями. Попробуйте разрешить пересадки.'
+  const startIds = start.map(s => s.id);
+  const endIds = end.map(s => s.id);
+  const direct = noChanges.test(question);
+  const quickest = shortestMetroPath(startIds, endIds, { direct });
+  if (!quickest) return response(ru ? 'Между этими станциями нет маршрута с заданными условиями. Попробуйте разрешить пересадки.'
     : 'No route matches those conditions. Try allowing transfers.', planner);
-  if (!path.length) return response(ru ? 'Это одна и та же станция.' : 'Both endpoints are the same station.', planner);
+  if (!quickest.length) return response(ru ? 'Это одна и та же станция.' : 'Both endpoints are the same station.', planner);
 
-  const steps = routeSteps(path);
-  const time = addMetroTimes(steps);
-  const from = stations.get(path[0].from);
-  const to = stations.get(path.at(-1).to);
-  return response(`${from.name} → ${to.name}`, {
-    metroRoute: {
-      steps: steps.map(({stationIds, ...step}) => step),
-      map: routeMap(path, steps), from: from.name, to: to.name,
-      time,
-      stops: path.filter(edge => edge.mode === 'ride').length,
-      transfers: steps.filter(step => step.kind === 'transfer').length,
-    },
+  const simplest = direct ? quickest : shortestMetroPath(startIds, endIds, { fewest: true });
+  const same = quickest.length === simplest.length && quickest.every((edge, i) =>
+    edge.from === simplest[i].from && edge.to === simplest[i].to && edge.mode === simplest[i].mode);
+  const quickestRoute = describeMetroPath(quickest, direct ? 'direct' : same ? 'both' : 'fastest');
+  const routes = same ? [quickestRoute] : [quickestRoute, describeMetroPath(simplest, 'fewest-transfers')];
+  if (fewerChanges.test(question) && !fastest.test(question)) routes.reverse();
+  const [primary, ...alternatives] = routes;
+  return response(`${primary.from} → ${primary.to}`, {
+    metroRoute: { ...primary, alternatives },
   });
 }
