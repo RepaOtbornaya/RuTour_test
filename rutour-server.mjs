@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { renderModel, startRenderModel, useRenderModel } from './render-model.mjs';
 import { createConciergeKnowledge, ecuador, metroAsset } from './concierge-knowledge.mjs';
+import { answerMetroRoute, metroStationChoices } from './metro-routing.mjs';
 
 const html = await readFile(new URL('./RUtour.html', import.meta.url), 'utf8');
 const conciergeSource = await readFile(new URL('./site-concierge.js', import.meta.url), 'utf8');
@@ -14,6 +15,7 @@ const siteHtml = html.replace(/^const EMBASSIES = \[.*\];$/m,
   () => `const EMBASSIES = ${JSON.stringify(embassies).replaceAll('<', '\\u003c')};`)
   .replace(/\/\/ --- features\/concierge\.js ---[\s\S]*?(?=\/\/ --- boot\.js ---)/, () => conciergeSource + '\n\n');
 const metroSvg = await readFile(new URL('./metro-moscow.svg', import.meta.url));
+const metroStationsJson = JSON.stringify(metroStationChoices);
 const allPlaces = [...new Map([...readCatalogue('stops'), ...readCatalogue('places')]
   .map(place => [place.id, place])).values()];
 const catalogue = allPlaces.filter(place => place.region === 'moscow');
@@ -438,6 +440,10 @@ export function createRUtourServer(config) {
       return res.writeHead(302, { Location: '/#assistant', 'Cache-Control': 'no-store' }).end();
     }
     if (req.method === 'GET' && req.url === '/healthz') return json(200, { ok: true });
+    if (req.method === 'GET' && req.url === '/api/metro/stations') {
+      return res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=3600' })
+        .end(metroStationsJson);
+    }
     if (['GET', 'HEAD'].includes(req.method) && req.url?.split('?')[0] === metroAsset.split('?')[0]) {
       return res.writeHead(200, {
         'Content-Type': 'image/svg+xml',
@@ -470,6 +476,8 @@ export function createRUtourServer(config) {
       try { input = JSON.parse(body); } catch { return json(400, { error: 'Invalid JSON' }); }
       const question = typeof input?.question === 'string' ? input.question.trim() : '';
       if (!question || question.length > 600 || !languages.includes(input.language)) return json(400, { error: 'Invalid question or language' });
+      const metro = answerMetroRoute(input, question);
+      if (metro) return json(200, explanation ? { answer: '' } : metro);
       const base = catalogueAnswer(input, question);
       const knowledge = answerKnowledge(input, question);
       const keepsCatalogue = base?.itinerary || base?.links?.length || base?.pageIds.some(id => ['events', 'prepare'].includes(id));
