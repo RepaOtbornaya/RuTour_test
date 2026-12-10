@@ -96,6 +96,85 @@ function matchingConciergePlace(text) {
 }
 let conciergeRequest = null;
 let conciergeSupplement = null;
+let conciergeLastContact = Date.now();
+
+function warmConcierge() {
+ if(!conciergeWorkersAI||page!=='assistant'||document.hidden||conciergeRequest||
+    Date.now()-conciergeLastContact<14*60*1000)return;
+ conciergeLastContact=Date.now();
+ void fetch('/healthz',{method:'HEAD',cache:'no-store'}).catch(()=>{});
+}
+
+document.addEventListener('visibilitychange',warmConcierge);
+
+async function requestConcierge(options, pending) {
+ const acceptStream=conciergeWorkersAI&&typeof TextDecoder==='function'&&'body' in Response.prototype;
+ const request={...options,headers:{...options.headers,
+  Accept:acceptStream?'application/x-ndjson, application/json':'application/json'}};
+ const first=await fetch('/api/concierge',request);
+ const type=first.headers.get('content-type')||'';
+ const starting=!type.includes('application/json')&&
+  (type.includes('text/html')||[502,503,504].includes(first.status));
+ if(!starting)return first;
+ await first.body?.cancel().catch(()=>{});
+ pending.waitingForServer=true;
+ refreshConcierge();
+ const wakeDeadline=Date.now()+80_000;
+ while(Date.now()<wakeDeadline&&!options.signal?.aborted){
+  const ready=await fetch('/healthz',{method:'HEAD',cache:'no-store',signal:options.signal}).catch(()=>null);
+  if(ready?.ok&&ready.headers.get('content-type')?.includes('application/json')){
+   pending.waitingForServer=false;
+   refreshConcierge();
+   return fetch('/api/concierge',request);
+  }
+  if(!options.signal?.aborted)await new Promise(resolve=>setTimeout(resolve,3000));
+ }
+ throw new Error('RuTour server unavailable');
+}
+
+async function readConciergeReply(response, pending) {
+ if(!response.ok)throw new Error('Assistant unavailable');
+ if(!response.headers.get('content-type')?.includes('application/x-ndjson'))return response.json();
+ const reader=response.body.getReader();
+ const decoder=new TextDecoder();
+ let buffer='';
+ try {
+  for(;;){
+   const {value,done}=await reader.read();
+   buffer+=done?decoder.decode()+'\n':decoder.decode(value,{stream:true});
+   if(buffer.length>64000)throw new Error('Assistant reply exceeded frame limit');
+   const lines=buffer.split('\n');
+   buffer=lines.pop();
+   for(const line of lines){
+    if(!line.trim())continue;
+    const frame=JSON.parse(line);
+    if(frame.result)return frame.result;
+    if(typeof frame.delta!=='string')continue;
+    pending.partial=(pending.partial||'')+frame.delta;
+    if(page!=='assistant'||pending.paintScheduled)continue;
+    pending.paintScheduled=true;
+    requestAnimationFrame(()=>{
+     pending.paintScheduled=false;
+     if(page!=='assistant'||conciergeMessages.at(-1)!==pending)return;
+     const preview=$('#conciergeMessages [data-concierge-preview]');
+     if(!preview)refreshConcierge();
+     else {
+      preview.textContent=pending.partial;
+      const log=$('#conciergeMessages');
+      log.scrollTop=log.scrollHeight;
+     }
+    });
+   }
+   if(done)break;
+  }
+ } catch(error) {
+  if(!pending.partial?.trim())throw error;
+ } finally {
+  await reader.cancel().catch(()=>{});
+ }
+ if(!pending.partial?.trim())throw new Error('Assistant reply interrupted');
+ return {answer:pending.partial.trim(),pageIds:[],placeIds:[],eventIds:[],incomplete:true};
+}
 
 function stopConciergeSupplement() {
  if(!conciergeSupplement)return;
@@ -139,19 +218,26 @@ async function answerConcierge(question) {
   role:message.role,text:(message.aiText||message.text).slice(0,800),
   eventIds:message.eventIds,placeIds:message.placeIds,context:message.context,
  }));
- conciergeMessages.push({role:'user',text:question},{role:'assistant',kind:'pending'});
+ const pending={role:'assistant',kind:'pending'};
+ conciergeMessages.push({role:'user',text:question},pending);
+ conciergeLastContact=Date.now();
  refreshConcierge();
- const timer=setTimeout(()=>controller.abort(),60000);
+ const timer=setTimeout(()=>controller.abort(),100000);
+ const slowTimer=setTimeout(()=>{
+  if(conciergeRequest!==controller||pending.partial)return;
+  pending.slow=true;
+  refreshConcierge();
+ },6000);
  const options={
   method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify({question,language:lang,history,routeIds:conciergeRoute,interests:conciergePreferredTopics(),
    region:{mode:regionMode,city:regionCity}}),signal:controller.signal,
  };
  try {
-   const result=await fetch('/api/concierge',options);
-   if(!result.ok)throw new Error('Assistant unavailable');
-   const data=await result.json();
+   const result=await requestConcierge(options,pending);
+   const data=await readConciergeReply(result,pending);
    if(conciergeRequest!==controller)return;
+   conciergeLastContact=Date.now();
    if(typeof data.answer!=='string'||!Array.isArray(data.placeIds))throw new Error('Invalid answer');
    if(data.modelUnavailable)data.answer=jt('Сейчас ИИ недоступен. Попробуйте ещё раз позже. Афиша и справочник RuTour доступны.',
     'AI is temporarily unavailable. Try again later. RuTour listings and the directory are available.',
@@ -170,7 +256,7 @@ async function answerConcierge(question) {
    const message={role:'assistant',kind:'generated',text:data.answer,placeIds,pageIds,eventIds,
     links:Array.isArray(data.links)?data.links:[],groups:Array.isArray(data.groups)?data.groups:[],
     attachment:data.attachment,context:data.context,interest:data.interest,
-    metroPlanner:data.metroPlanner,metroRoute:data.metroRoute,
+    metroPlanner:data.metroPlanner,metroRoute:data.metroRoute,incomplete:data.incomplete,
    };
    learnConciergeInterest(message.interest,1);
    const clear=$('#resetConciergeInterests');
@@ -186,6 +272,7 @@ async function answerConcierge(question) {
    answerFromCatalogue(question,{fallback:true});
  } finally {
    clearTimeout(timer);
+   clearTimeout(slowTimer);
    if(conciergeRequest===controller){
      conciergeRequest=null;
      updateConciergeForm();
@@ -375,10 +462,19 @@ function conciergeFeedbackMarkup(message) {
 }
 function conciergeResponseMarkup(m) {
  const pageAction=k=>`<button class="btn secondary" data-page="${k}">${t(conciergePageLabels[k]??k)}</button>`;
- if(m.kind==='pending')return `<p role="status">${jt('Готовлю ответ…','Preparing an answer…','正在准备回复…')}</p>`;
+ if(m.kind==='pending'){
+  if(m.partial)return `<p data-concierge-preview aria-live="off" style="white-space:pre-line">${esc(m.partial)}</p>`;
+  const status=m.waitingForServer?
+   jt('Сервер запускается. Вопрос отправится автоматически.','The server is starting. Your question will be sent automatically.','服务器正在启动，你的问题将自动发送。'):
+   m.slow?jt('Ответ занимает больше времени…','This is taking a little longer…','回复需要一点时间…'):
+    jt('Готовлю ответ…','Preparing an answer…','正在准备回复…');
+  return `<p role="status">${status}</p>`;
+ }
  if(m.kind==='generated'){
   const events=m.eventIds.map(id=>NEWS.find(event=>event.id===id)).filter(Boolean);
   return `<p style="white-space:pre-line">${esc(m.text)}</p>
+    ${m.incomplete?`<p class="note">${jt('Ответ прервался. Можно отправить вопрос ещё раз.',
+     'The reply was interrupted. You can send the question again.','回复已中断，可以重新发送问题。')}</p>`:''}
     ${m.aiText?`<p><strong>${jt('Совет помощника','Assistant’s suggestion','助手建议')}</strong><br>${esc(m.aiText)}</p>`:''}
     ${m.aiPending?`<p class="note" role="status">${jt('ИИ дополняет ответ…','AI is adding to the answer…','AI 正在补充回答…')}</p>`:''}
     ${conciergeContactsMarkup(m.groups)}
@@ -435,6 +531,10 @@ function bindConciergeActions() {
  $('#editConciergeWalk').onclick=()=>{walkSelection=conciergeRoute.filter(id=>stops.some(p=>p.id===id));walkBuilderOpen=true;go('routes');};
 }
 function bindConcierge() {
+ const questionField=$('#assistantQuestion');
+ questionField.onfocus=warmConcierge;
+ questionField.oninput=warmConcierge;
+ warmConcierge();
  document.querySelectorAll('[data-concierge-ask]').forEach(button=>{
   button.onclick=()=>answerConcierge(conciergeQuickQuestion(button.dataset.conciergeAsk));
  });

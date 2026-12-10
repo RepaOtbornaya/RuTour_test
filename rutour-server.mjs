@@ -347,7 +347,7 @@ async function explainCatalogue(input, question, answer, config, signal) {
   return text;
 }
 
-export async function generateAnswer(input, config, request = fetch, signal) {
+export async function generateAnswer(input, config, request = fetch, signal, onDelta) {
   const question = typeof input?.question === 'string' ? input.question.trim() : '';
   const languageIndex = languages.indexOf(input?.language);
   if (!question || question.length > 600 || languageIndex < 0) {
@@ -373,10 +373,11 @@ export async function generateAnswer(input, config, request = fetch, signal) {
     return { answer: entryGuidance[languageIndex], pageIds: ['prepare'], eventIds: [], placeIds: [], itinerary: false };
   }
   const asksNavigation = navigationTerms.test(question);
-  const timeout = AbortSignal.timeout(localModel ? 22000 : 14000);
+  const streamGeneralAnswer = config.workersAI && !asksEvents && !asksNavigation && onDelta;
+  const timeout = AbortSignal.timeout(localModel ? 22_000 : streamGeneralAnswer ? 20_000 : 14_000);
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   if (config.workersAI && !asksEvents && !asksNavigation) {
-    return answerGeneralQuestion(question, history, languageNames.of(input.language), config, request, requestSignal);
+    return answerGeneralQuestion(question, history, languageNames.of(input.language), config, request, requestSignal, streamGeneralAnswer);
   }
   const route = selectIds(input.routeIds, new Set(catalogue.map(place => place.id)), 10);
   const today = moscowDate.format(new Date());
@@ -475,6 +476,7 @@ export function createRUtourServer(config) {
   const modelConfigured = Boolean(config.model &&
     (isLocalModel(config.url) || (config.key && URL.parse(config.url ?? '')?.protocol === 'https:')));
   const workersAI = modelConfigured && config.workersAI;
+  const revision = /^[0-9a-f]{40}$/i.test(config.revision ?? '') ? config.revision : undefined;
   const pageHtml = workersAI ? siteHtml.replace('const conciergeWorkersAI = false;', 'const conciergeWorkersAI = true;') : siteHtml;
   let active = 0;
   let requests = 0;
@@ -488,7 +490,7 @@ export function createRUtourServer(config) {
     if (req.method === 'GET' && req.url === '/assistant') {
       return res.writeHead(302, { Location: '/#assistant', 'Cache-Control': 'no-store' }).end();
     }
-    if (req.method === 'GET' && req.url === '/healthz') return json(200, { ok: true });
+    if (['GET', 'HEAD'].includes(req.method) && req.url === '/healthz') return json(200, { ok: true, revision });
     if (req.method === 'GET' && req.url === '/api/metro/stations') {
       return res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=3600' })
         .end(metroStationsJson);
@@ -562,6 +564,19 @@ export function createRUtourServer(config) {
       const controller = new AbortController();
       const cancelGeneration = () => controller.abort();
       res.once('close', cancelGeneration);
+      let streaming = false;
+      const onDelta = !explanation && workersAI && req.headers.accept?.includes('application/x-ndjson') ? delta => {
+        if (controller.signal.aborted) return;
+        if (!streaming) {
+          res.writeHead(200, {
+            'Content-Type': 'application/x-ndjson; charset=utf-8',
+            'Cache-Control': 'no-store, no-transform',
+            'X-Accel-Buffering': 'no',
+          });
+          streaming = true;
+        }
+        res.write(JSON.stringify({ delta }) + '\n');
+      } : undefined;
       try {
         if (explanation) {
           const text = await explainCatalogue(input, question, source, config, controller.signal);
@@ -573,10 +588,12 @@ export function createRUtourServer(config) {
           }
           return json(200, { answer: text });
         }
-        const answer = await generateAnswer(input, config, fetch, controller.signal);
-        if (!controller.signal.aborted) return json(200, answer);
-      } catch {
+        const answer = await generateAnswer(input, config, fetch, controller.signal, onDelta);
         if (controller.signal.aborted) return;
+        return streaming ? res.end(JSON.stringify({ result: answer }) + '\n') : json(200, answer);
+      } catch {
+        if (controller.signal.aborted || res.destroyed) return;
+        if (streaming) return res.end();
         return explanation ? json(200, { answer: '' }) : fallback();
       } finally {
         res.off('close', cancelGeneration);
@@ -597,7 +614,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     key: process.env.RUTOUR_MODEL_KEY,
     model: process.env.RUTOUR_MODEL,
   };
-  createRUtourServer({ ...config, publicOrigin }).listen(port, publicOrigin ? '0.0.0.0' : '127.0.0.1').on('listening', function () {
+  createRUtourServer({ ...config, publicOrigin, revision: process.env.RENDER_GIT_COMMIT })
+    .listen(port, publicOrigin ? '0.0.0.0' : '127.0.0.1').on('listening', function () {
     console.log(`RUtour: ${publicOrigin ?? `http://127.0.0.1:${this.address().port}`}/`);
     if (bundled) void startRenderModel();
   });

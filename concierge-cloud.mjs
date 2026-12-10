@@ -15,7 +15,60 @@ export const workersAIOptions = {
   store: false,
 };
 
-export async function answerGeneralQuestion(question, history, language, config, request, signal) {
+const maxAnswerLength = 2200;
+const generalReply = (answer, incomplete = false) => ({
+  answer, pageIds: [], eventIds: [], placeIds: [], itinerary: false, source: 'model',
+  ...(incomplete ? { incomplete: true } : {}),
+});
+
+async function readModelStream(response, onDelta) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let answer = '';
+  let finished = false;
+  let truncated = false;
+  try {
+    while (!finished && answer.length < maxAnswerLength) {
+      const { value, done } = await reader.read();
+      buffer += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true });
+      if (buffer.length > 128_000) throw new Error('Workers AI stream exceeded frame limit');
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        const data = line.slice(5).trim();
+        if (!data) continue;
+        if (data === '[DONE]') {
+          finished = true;
+          break;
+        }
+        const packet = JSON.parse(data);
+        if (packet.error) throw new Error('Workers AI stream failed');
+        const choice = packet.choices?.[0];
+        const delta = choice?.delta?.content;
+        if (typeof delta === 'string') {
+          const text = (answer ? delta : delta.trimStart()).slice(0, maxAnswerLength - answer.length);
+          if (text) {
+            answer += text;
+            onDelta(text);
+          }
+        }
+        if (choice?.finish_reason === 'length') truncated = true;
+        if (choice?.finish_reason === 'stop' || truncated) finished = true;
+      }
+      if (done) break;
+    }
+  } catch (error) {
+    if (!answer.trim()) throw error;
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  if (!answer.trim()) throw new Error('Empty Workers AI reply');
+  return generalReply(answer.trim(), !finished || truncated || answer.length >= maxAnswerLength);
+}
+
+export async function answerGeneralQuestion(question, history, language, config, request, signal, onDelta) {
   const response = await request(config.url, {
     method: 'POST',
     headers: { Authorization: `Bearer ${config.key}`, 'Content-Type': 'application/json' },
@@ -26,6 +79,7 @@ export async function answerGeneralQuestion(question, history, language, config,
       ...workersAIOptions,
       temperature: 0.25,
       max_completion_tokens: 240,
+      ...(onDelta ? { stream: true } : {}),
       messages: [
         {
           role: 'system',
@@ -44,8 +98,11 @@ export async function answerGeneralQuestion(question, history, language, config,
     }),
   });
   if (!response.ok) throw new Error(`Workers AI returned HTTP ${response.status}`);
+  if (onDelta && response.body && response.headers.get('content-type')?.includes('text/event-stream')) {
+    return readModelStream(response, onDelta);
+  }
   const completion = (await response.json()).choices?.[0]?.message?.content;
-  const answer = typeof completion === 'string' ? completion.trim().slice(0, 2200) : '';
+  const answer = typeof completion === 'string' ? completion.trim().slice(0, maxAnswerLength) : '';
   if (!answer) throw new Error('Empty Workers AI reply');
-  return { answer, pageIds: [], eventIds: [], placeIds: [], itinerary: false, source: 'model' };
+  return generalReply(answer);
 }
