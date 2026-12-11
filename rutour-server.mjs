@@ -7,6 +7,7 @@ import { createConciergeKnowledge, ecuador, metroAsset } from './concierge-knowl
 import { answerMetroRoute, metroStationChoices } from './metro-routing.mjs';
 import { answerGeneralQuestion, workersAIConfig, workersAIOptions } from './concierge-cloud.mjs';
 import { conciergeText, languages } from './concierge-i18n.mjs';
+import { conciergeTopicInstruction, reviewConciergeQuestion } from './concierge-boundaries.mjs';
 
 const html = await readFile(new URL('./RUtour.html', import.meta.url), 'utf8');
 const conciergeSource = await readFile(new URL('./site-concierge.js', import.meta.url), 'utf8');
@@ -302,7 +303,8 @@ async function explainCatalogue(input, question, answer, config, signal) {
     redirect: 'error',
     signal: AbortSignal.any([signal, AbortSignal.timeout(config.bundled ? 26_000 : 14_000)]),
     body: JSON.stringify({ model: config.model, temperature: 0.1, stream: false,
-      ...(config.workersAI ? workersAIOptions : {}), ...completion }),
+      ...(config.workersAI ? workersAIOptions : {}), ...completion,
+      messages: [{ role: 'system', content: conciergeTopicInstruction(input.language) }, ...completion.messages] }),
   });
   if (!result.ok) throw new Error(`Model request returned HTTP ${result.status}`);
   const content = (await result.json()).choices?.[0]?.message?.content;
@@ -365,7 +367,7 @@ export async function generateAnswer(input, config, request = fetch, signal, onD
   const timeout = AbortSignal.timeout(localModel ? 22_000 : streamGeneralAnswer ? 20_000 : 14_000);
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   if (config.workersAI && !asksEvents && !asksNavigation) {
-    return answerGeneralQuestion(question, history, languageNames.of(input.language), config, request, requestSignal, streamGeneralAnswer);
+    return answerGeneralQuestion(question, history, input.language, config, request, requestSignal, streamGeneralAnswer);
   }
   const route = selectIds(input.routeIds, new Set(catalogue.map(place => place.id)), 10);
   const today = moscowDate.format(new Date());
@@ -423,7 +425,7 @@ export async function generateAnswer(input, config, request = fetch, signal, onD
         ...workersAIOptions, response_format: { type: 'json_object' }, temperature: 0.15, max_completion_tokens: 170,
       } : {}),
       messages: detail ? [
-        { role: 'system', content: `Answer in one short sentence in ${languageNames.of(input.language)}. Use only the catalogue note. If insufficient, say so. No links.` },
+        { role: 'system', content: `Answer in one short sentence in ${languageNames.of(input.language)}. Use only the catalogue note. If insufficient, say so. No links. ${conciergeTopicInstruction(input.language)}` },
         { role: 'user', content: JSON.stringify({
           question,
           title: detail.title[languageIndex] || detail.title[1],
@@ -432,6 +434,7 @@ export async function generateAnswer(input, config, request = fetch, signal, onD
       ] : [
         { role: 'system', content: [
           `You are RuTour, Moscow website guide. Answer only in ${languageNames.of(input.language)} in under 25 words. Use history for follow-ups. Refuse unrelated topics.`,
+          conciergeTopicInstruction(input.language),
           'Return JSON: pageIds (relevant section keys), eventIds (matching listing IDs), placeIds (catalogue IDs), itinerary (true only for an ordered walk update), answer (no links or markup). Use [] when irrelevant.',
           'Use only supplied events. Include events in pageIds for event questions. Cards already show dates and titles. Say if listings are missing. Never guess event details, tickets or opening hours. For entry questions link to prepare without giving entry requirements.',
           ...(chooseOneEvent ? ['The visitor asks to choose one of the previous events. Select the best one, and explain briefly why it matches the question. Do not list the other events.'] : []),
@@ -514,31 +517,46 @@ export function createRUtourServer(config) {
       }
       let input;
       try { input = JSON.parse(body); } catch { return json(400, { error: 'Invalid JSON' }); }
-      const question = typeof input?.question === 'string' ? input.question.trim() : '';
-      if (!question || question.length > 600 || !languages.includes(input.language)) return json(400, { error: 'Invalid question or language' });
+      const submitted = typeof input?.question === 'string' ? input.question.trim() : '';
+      if (!submitted || submitted.length > 600 || !languages.includes(input.language)) return json(400, { error: 'Invalid question or language' });
+      const { text: question, uncivil, restricted, history } = reviewConciergeQuestion(submitted, input.history);
+      const civility = uncivil ? conciergeText(input.language, 'civility') : '';
+      const help = uncivil && `${civility} ${conciergeText(input.language, 'tripHelp')}`;
+      const boundary = answer => json(200, {
+        answer, pageIds: [], eventIds: [], placeIds: [], itinerary: false, source: 'guide',
+      });
+      if (explanation && (uncivil || restricted)) return json(200, { answer: '' });
+      if (!question) return boundary(restricted ? conciergeText(input.language, 'topicBoundary') : help);
+      const withNotice = reply => civility ? {
+        ...reply,
+        answer: `${civility}\n\n${reply.answer}`,
+        ...(reply.fallback ? { fallback: false } : {}),
+      } : reply;
+      input = { ...input, question, history };
       const metro = answerMetroRoute(input, question);
-      if (metro) return json(200, explanation ? { answer: '' } : metro);
+      if (metro) return json(200, explanation ? { answer: '' } : withNotice(metro));
       const base = catalogueAnswer(input, question);
       const knowledge = answerKnowledge(input, question);
       const keepsCatalogue = base?.itinerary || base?.links?.length || base?.pageIds.some(id => ['events', 'prepare'].includes(id));
       const prefersKnowledge = knowledge?.attachment || knowledge?.context?.kind === 'embassy' ||
         (base?.itinerary && knowledge?.context?.kind === 'trip');
       const direct = keepsCatalogue && !prefersKnowledge ? base : knowledge ?? base;
-      const mayExplain = modelConfigured && direct?.canExplain !== false && !practicalQuestion.test(question) &&
+      const mayExplain = modelConfigured && !uncivil && !restricted && direct?.canExplain !== false && !practicalQuestion.test(question) &&
         !direct?.pageIds.includes('prepare') && !direct?.attachment &&
         (direct?.source === 'guide' ? Boolean(direct.canExplain) : !direct?.links?.length);
       if (!explanation && direct) {
         const { guideOptions, canExplain, draftPlace, ...reply } = direct;
-        return json(200, { ...reply, mayExplain });
+        return json(200, withNotice({ ...reply, mayExplain }));
       }
       const fallback = () => {
         const answer = catalogueAnswer(input, question, true);
+        if (help && (!answer || answer.generalFallback)) return boundary(help);
         if (workersAI && (!answer || answer.generalFallback)) {
           return json(200, { answer: '', pageIds: [], eventIds: [], placeIds: [], modelUnavailable: true });
         }
         if (!answer) return json(503, { error: 'Model unavailable' });
         const { generalFallback, ...reply } = answer;
-        return json(200, { ...reply, mayExplain: workersAI ? false : mayExplain });
+        return json(200, withNotice({ ...reply, mayExplain: workersAI ? false : mayExplain }));
       };
       const source = explanation && (direct ?? catalogueAnswer(input, question, true));
       const cacheKey = explanation && mayExplain && source && !source.fallback && !replyFollowup.test(question)
@@ -554,7 +572,7 @@ export function createRUtourServer(config) {
       const cancelGeneration = () => controller.abort();
       res.once('close', cancelGeneration);
       let streaming = false;
-      const onDelta = !explanation && workersAI && req.headers.accept?.includes('application/x-ndjson') ? delta => {
+      const onDelta = !explanation && !uncivil && workersAI && req.headers.accept?.includes('application/x-ndjson') ? delta => {
         if (controller.signal.aborted) return;
         if (!streaming) {
           res.writeHead(200, {
@@ -579,7 +597,7 @@ export function createRUtourServer(config) {
         }
         const answer = await generateAnswer(input, config, fetch, controller.signal, onDelta);
         if (controller.signal.aborted) return;
-        return streaming ? res.end(JSON.stringify({ result: answer }) + '\n') : json(200, answer);
+        return streaming ? res.end(JSON.stringify({ result: answer }) + '\n') : json(200, withNotice(answer));
       } catch {
         if (controller.signal.aborted || res.destroyed) return;
         if (streaming) return res.end();

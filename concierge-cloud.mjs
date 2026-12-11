@@ -1,3 +1,5 @@
+import { conciergeTopicInstruction } from './concierge-boundaries.mjs';
+
 export function workersAIConfig(env = process.env) {
   const account = env.RUTOUR_WORKERS_AI_ACCOUNT?.trim();
   const key = env.RUTOUR_WORKERS_AI_TOKEN?.trim();
@@ -69,6 +71,7 @@ async function readModelStream(response, onDelta) {
 }
 
 export async function answerGeneralQuestion(question, history, language, config, request, signal, onDelta) {
+  const languageName = new Intl.DisplayNames(['en'], { type: 'language' }).of(language);
   const response = await request(config.url, {
     method: 'POST',
     headers: { Authorization: `Bearer ${config.key}`, 'Content-Type': 'application/json' },
@@ -84,7 +87,8 @@ export async function answerGeneralQuestion(question, history, language, config,
         {
           role: 'system',
           content: [
-            `You are the RuTour assistant. Answer in ${language}. Help with general questions as well as Moscow and trips.`,
+            `You are the RuTour assistant. Answer in ${languageName}. Help with general questions as well as Moscow and trips.`,
+            conciergeTopicInstruction(language),
             'Start with the answer. Use plain language. For ordinary questions, give two or three short sentences unless the user asks for more detail.',
             'Prefer a precise explanation. Include an example only when requested or needed to understand the answer.',
             'Write plain text with short paragraphs or • bullets. For a draft or translation, return the requested text alone unless the user asks for options.',

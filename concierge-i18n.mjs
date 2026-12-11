@@ -6,6 +6,21 @@ export function localize(language, values) {
 }
 
 const messages = {
+  topicBoundary: [
+    'Извините, я не обсуждаю политику и другие чувствительные темы. Могу помочь вам составить маршрут или подобрать мероприятия. Что бы вы хотели узнать?',
+    'Sorry, I don’t discuss politics or other sensitive topics. I can help plan a route or find events. What would you like to know?',
+    '抱歉，我不讨论政治或其他敏感话题。我可以帮您规划路线或查找活动。您想了解什么？',
+    'عذرًا، لا أناقش السياسة أو المواضيع الحساسة الأخرى. يمكنني مساعدتك في تخطيط مسار أو العثور على فعاليات. ماذا تود أن تعرف؟',
+    'क्षमा करें, मैं राजनीति या अन्य संवेदनशील विषयों पर चर्चा नहीं करता। मैं यात्रा का रास्ता बनाने या कार्यक्रम ढूँढने में आपकी मदद कर सकता हूँ। आप क्या जानना चाहेंगे?',
+    'Désolé, je ne discute pas de politique ni d’autres sujets sensibles. Je peux vous aider à préparer un itinéraire ou à trouver des événements. Que souhaitez-vous savoir ?',
+    'Üzgünüm, siyaset veya diğer hassas konuları tartışmıyorum. Rota planlamanıza ya da etkinlik bulmanıza yardımcı olabilirim. Ne öğrenmek istersiniz?',
+  ],
+  civility: ['Пожалуйста, давайте без оскорблений.', 'Please keep the conversation respectful.',
+    '请保持礼貌，避免使用侮辱性语言。', 'يرجى التحدث باحترام وتجنّب الإهانات.',
+    'कृपया बातचीत में अपमानजनक भाषा का इस्तेमाल न करें।', 'Merci de rester respectueux.', 'Lütfen hakaret etmeden konuşalım.'],
+  tripHelp: ['Чем я могу помочь с поездкой?', 'How can I help with your trip?', '我能为您的旅行提供什么帮助？',
+    'كيف يمكنني مساعدتك في رحلتك؟', 'मैं आपकी यात्रा में कैसे मदद कर सकता हूँ?',
+    'Comment puis-je vous aider pour votre voyage ?', 'Seyahatiniz için nasıl yardımcı olabilirim?'],
   todayEvents: ['Вот что есть сегодня в афише RuTour.', 'Here is what RuTour lists for today.',
     '以下是 RuTour 今日活动。', 'إليك فعاليات اليوم المدرجة في RuTour.', 'RuTour में आज के कार्यक्रम ये हैं।',
     'Voici les événements du jour dans l’agenda de RuTour.', 'RuTour takviminde bugünün etkinlikleri bunlar.'],
